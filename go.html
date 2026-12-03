@@ -13,7 +13,7 @@ canvas{width:100%;height:auto;display:block;border-radius:14px;background:#dca85
 #review{margin-top:16px;border-top:1px solid #435349;padding-top:14px}#review p{margin:8px 0}#review button,#review input{width:100%}#review .actions{margin-top:8px}#analysis-result{line-height:1.55}#scoring{margin-top:16px;border-top:1px solid #435349;padding-top:14px}
 #scoring h2{font-size:1.1rem;margin:0 0 8px}#scoring p{margin:8px 0;line-height:1.5}
 #score-totals{margin:10px 0}#score-totals div{display:flex;justify-content:space-between;gap:8px;padding:5px 0}
-#score-totals dd{margin:0;text-align:right}#score-start,#score-confirm{width:100%;margin-top:10px}
+#score-totals dd{margin:0;text-align:right}#estimate-summary{margin:8px 0;color:#d4ded6}#estimate-start,#score-start,#score-confirm{width:100%;margin-top:10px}
 aside{background:#202a26;border:1px solid #38443f;border-radius:14px;padding:18px}.settings,.actions,.captures{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 label{display:grid;gap:6px}button,select{font:inherit;border:1px solid #56685e;border-radius:8px;padding:10px;background:#293630;color:inherit}button{cursor:pointer}button:disabled{opacity:.45;cursor:default}button:focus-visible,select:focus-visible,canvas:focus-visible{outline:3px solid #a4d3b4;outline-offset:3px}
 #start{width:100%;margin-top:12px;background:#bde2c5;color:#14241b;font-weight:750}hr{border:0;border-top:1px solid #435349;margin:18px 0}
@@ -36,11 +36,14 @@ label{display:grid;gap:6px}button,select{font:inherit;border:1px solid #56685e;b
 <hr>
 <p id="status" role="status"></p><button id="retry" hidden>컴퓨터 첫 수 다시 요청</button>
 <div class="actions"><button id="pass">패스</button><button id="undo">무르기</button></div>
-<button id="score-start">계가하기</button>
+<button id="estimate-start">중간 계가</button>
+<p id="estimate-summary" role="status" hidden></p>
+<button id="score-start">대국 끝내고 계가</button>
 <div class="captures"><span id="black"></span><span id="white"></span></div>
 <section id="scoring" aria-labelledby="score-heading" hidden>
 <h2 id="score-heading">계가</h2>
-<p id="score-help">죽은 돌을 누르면 연결된 돌이 함께 제외됩니다. 다시 누르면 되돌립니다.</p>
+<p id="score-note" role="status"></p>
+<p id="score-help">죽은 돌은 흐리게 표시됩니다. 돌을 누르면 연결된 돌의 생사 표시를 바꿀 수 있습니다.</p>
 <dl id="score-totals" aria-live="polite">
 <div><dt>흑</dt><dd id="score-black"></dd></div>
 <div><dt>백</dt><dd id="score-white"></dd></div>
@@ -56,7 +59,7 @@ label{display:grid;gap:6px}button,select{font:inherit;border:1px solid #56685e;b
 <button id="analyze" style="margin-top:8px">KataGo 분석</button>
 <div id="analysis-result" role="status"></div>
 </section>
-<details><summary>대국 규칙과 계가</summary><p>교차점을 한 번 눌러 자리를 확인하고, 같은 곳을 한 번 더 눌러 착수합니다. 상하좌우로 이어진 돌의 빈 이웃이 모두 막히면 잡힙니다. 자살수와 같은 판에서 같은 차례가 반복되는 착수는 금지됩니다.</p><p>연속 두 번 패스하거나 계가하기를 누르면 계가 화면이 열립니다. 죽은 돌을 표시한 뒤, 살아 있는 돌과 한 색만 둘러싼 빈 점을 합산합니다. 백 덤은 7.5집입니다.</p><p>18급이 가장 쉽고 1급이 가장 어렵습니다. 급수는 KataGo 사람 모방 모델의 연습용 기준입니다.</p></details>
+<details><summary>대국 규칙과 계가</summary><p>교차점을 한 번 눌러 자리를 확인하고, 같은 곳을 한 번 더 눌러 착수합니다. 상하좌우로 이어진 돌의 빈 이웃이 모두 막히면 잡힙니다. 자살수와 같은 판에서 같은 차례가 반복되는 착수는 금지됩니다.</p><p>연속 두 번 패스하거나 대국 끝내고 계가를 누르면 KataGo가 죽은 돌을 표시합니다. 생사 표시를 확인한 뒤 승패를 확정하세요. 살아 있는 돌과 한 색만 둘러싼 빈 점을 합산하고, 백에는 덤 7.5집을 더합니다. 중간 계가는 현재 형세를 추정합니다.</p><p>18급이 가장 쉽고 1급이 가장 어렵습니다. 급수는 KataGo 사람 모방 모델의 연습용 기준입니다.</p></details>
 </aside>
 </div>
 </main>
@@ -163,6 +166,7 @@ const sizeInput = byId('size'), levelInput = byId('level');
 for (let level = 18; level >= 1; level--) levelInput.add(new Option(level + '급', level));
 let reviewIndex = null, analysisRequest, computerRequest;
 let counting = false, finalized = false;
+let scoreRequest, estimate, estimateMessage = "", scoreNote = "";
 const deadStones = new Set();
 let player, opponent, size, level, neighbors, board, turn, passes, captures, last, history, seen, cursor, keyboard;
 const margin = 47, span = canvas.width - 2 * margin;
@@ -196,6 +200,7 @@ function reset() {
 }
 
 function record(move, point) {
+  clearEstimate();
   history.push({board, turn, passes, captures, last, point});
   turn = 3 - turn;
   passes = move ? 0 : passes + 1;
@@ -233,9 +238,8 @@ function humanMove(point) {
     return;
   }
   record(move, point);
-  if (passes >= 2) counting = true;
-  render();
-  if (passes < 2) computerMove();
+  if (passes >= 2) beginScoring();
+  else computerMove();
 }
 
 async function computerMove() {
@@ -271,8 +275,8 @@ async function computerMove() {
     const sample = Math.random() * total;
     const picked = candidates.find(candidate => sample < candidate.total);
     record(picked?.move ?? null, picked?.point ?? null);
-    if (passes >= 2) counting = true;
-    render();
+    if (passes >= 2) beginScoring();
+    else render();
   } catch {
     if (computerRequest === request) {
       if (history.some(entry => entry.turn === player)) {
@@ -288,7 +292,16 @@ async function computerMove() {
   }
 }
 
+function clearEstimate() {
+  scoreRequest?.abort();
+  scoreRequest = undefined;
+  estimate = undefined;
+  estimateMessage = '';
+}
+
 function clearScore() {
+  clearEstimate();
+  scoreNote = '';
   counting = false;
   finalized = false;
   deadStones.clear();
@@ -296,12 +309,90 @@ function clearScore() {
 
 function toggleDead(point) {
   if (finalized || !board[point]) return;
+  if (scoreRequest) {
+    clearEstimate();
+    scoreNote = '사석을 직접 표시하고 있습니다.';
+  }
   const remove = !deadStones.has(point);
   for (const stone of group(board, point, neighbors).stones) {
     if (remove) deadStones.add(stone);
     else deadStones.delete(stone);
   }
   render();
+}
+
+function markDead(ownership) {
+  const visited = new Set();
+  for (let point = 0; point < board.length; point++) {
+    if (!board[point] || visited.has(point)) continue;
+    const stones = group(board, point, neighbors).stones;
+    const ownSide = board[point] === BLACK ? 1 : -1;
+    let total = 0;
+    let confident = true;
+    for (const stone of stones) {
+      visited.add(stone);
+      const likelihood = ownership[stone] * ownSide;
+      total += likelihood;
+      if (likelihood > -0.75) confident = false;
+    }
+    if (confident && total / stones.size <= -0.85) {
+      for (const stone of stones) deadStones.add(stone);
+    }
+  }
+}
+
+function beginScoring() {
+  pendingPoint = null;
+  counting = true;
+  clearEstimate();
+  requestScore('final');
+}
+
+async function requestScore(mode) {
+  if (scoreRequest) return;
+  const final = mode === 'final';
+  const request = new AbortController();
+  scoreRequest = request;
+  if (final) scoreNote = 'KataGo가 죽은 돌을 확인하고 있습니다…';
+  else estimateMessage = 'KataGo가 현재 형세를 추정하고 있습니다…';
+  render();
+  const moves = history.map(({turn, point}) => [
+    turn === BLACK ? 'B' : 'W', point === null ? 'pass' : coordinate(point)
+  ]);
+  try {
+    const response = await fetch('/api/computer-move', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({mode, size, moves}),
+      signal: request.signal
+    });
+    if (!response.ok) throw new Error('KataGo score unavailable');
+    const {ownership, lead} = await response.json();
+    if (scoreRequest !== request) return;
+    if (!Array.isArray(ownership) || ownership.length !== board.length || !Number.isFinite(lead)) {
+      throw new Error('Invalid ownership response');
+    }
+    if (final) {
+      markDead(ownership);
+      scoreNote = deadStones.size
+        ? 'KataGo가 사석 ' + deadStones.size + '개를 표시했습니다. 확정 전에 확인하세요.'
+        : 'KataGo가 확실한 사석을 찾지 못했습니다. 필요하면 직접 표시하세요.';
+    } else {
+      estimate = {owner: Uint8Array.from(ownership, weight => weight >= 0.65 ? BLACK : weight <= -0.65 ? WHITE : 0)};
+      const amount = Math.abs(lead);
+      estimateMessage = amount < 0.05 ? '예상 형세 · 거의 호각'
+        : '예상 형세 · ' + (lead > 0 ? '흑' : '백') + ' 약 ' + amount.toFixed(1) + '집 우세';
+    }
+  } catch {
+    if (scoreRequest !== request) return;
+    if (final) scoreNote = 'KataGo 분석에 실패했습니다. 죽은 돌을 직접 표시할 수 있습니다.';
+    else estimateMessage = '형세를 추정하지 못했습니다. 다시 시도하세요.';
+  } finally {
+    if (scoreRequest === request) {
+      scoreRequest = undefined;
+      render();
+    }
+  }
 }
 
 function draw(score) {
@@ -377,7 +468,11 @@ function draw(score) {
 function render(message) {
   const reviewing = reviewIndex !== null;
   const score = counting && !reviewing ? currentScore() : null;
-  draw(score);
+  draw(score ?? (reviewing ? null : estimate));
+  byId('estimate-start').hidden = !!score || reviewing;
+  byId('estimate-start').disabled = !!scoreRequest || !history.length || turn !== player;
+  byId('estimate-summary').hidden = !!score || reviewing || !estimateMessage;
+  byId('estimate-summary').textContent = estimateMessage;
   byId('scoring').hidden = !score;
   byId('score-start').hidden = !!score || reviewing;
   byId('score-start').disabled = !history.length || turn !== player;
@@ -404,7 +499,10 @@ function render(message) {
     const {stones, territory, black, white} = score;
     byId('score-black').textContent = stones[BLACK] + '돌 + ' + territory[BLACK] + '집 = ' + black;
     byId('score-white').textContent = stones[WHITE] + '돌 + ' + territory[WHITE] + '집 + 덤 ' + KOMI + ' = ' + white;
+    byId('score-note').hidden = finalized;
+    byId('score-note').textContent = scoreNote;
     byId('score-confirm').hidden = finalized;
+    byId('score-confirm').disabled = !!scoreRequest;
     byId('score-resume').hidden = finalized;
     byId('score-help').hidden = finalized;
     byId('score-heading').textContent = finalized
@@ -515,11 +613,8 @@ canvas.addEventListener('keydown', event => {
     render();
   }
 });
-byId('score-start').addEventListener('click', () => {
-  pendingPoint = null;
-  counting = true;
-  render();
-});
+byId('estimate-start').addEventListener('click', () => requestScore('estimate'));
+byId('score-start').addEventListener('click', beginScoring);
 byId('score-confirm').addEventListener('click', () => {
   finalized = true;
   render();
