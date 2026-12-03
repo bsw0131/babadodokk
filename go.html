@@ -59,7 +59,7 @@ label{display:grid;gap:6px}button,select{font:inherit;border:1px solid #56685e;b
 <button id="analyze" style="margin-top:8px">KataGo 분석</button>
 <div id="analysis-result" role="status"></div>
 </section>
-<details><summary>대국 규칙과 계가</summary><p>교차점을 한 번 눌러 자리를 확인하고, 같은 곳을 한 번 더 눌러 착수합니다. 상하좌우로 이어진 돌의 빈 이웃이 모두 막히면 잡힙니다. 자살수와 같은 판에서 같은 차례가 반복되는 착수는 금지됩니다.</p><p>연속 두 번 패스하거나 대국 끝내고 계가를 누르면 KataGo가 죽은 돌을 표시합니다. 생사 표시를 확인한 뒤 승패를 확정하세요. 살아 있는 돌과 한 색만 둘러싼 빈 점을 합산하고, 백에는 덤 7.5집을 더합니다. 중간 계가는 현재 형세를 추정합니다.</p><p>18급이 가장 쉽고 1급이 가장 어렵습니다. 급수는 KataGo 사람 모방 모델의 연습용 기준입니다.</p></details>
+<details><summary>대국 규칙과 계가</summary><p>교차점을 한 번 눌러 자리를 확인하고, 같은 곳을 한 번 더 눌러 착수합니다. 상하좌우로 이어진 돌의 빈 이웃이 모두 막히면 잡힙니다. 자살수와 같은 판에서 같은 차례가 반복되는 착수는 금지됩니다.</p><p>연속 두 번 패스하거나 대국 끝내고 계가를 누르면 KataGo가 죽은 돌을 표시합니다. 생사 표시를 확인한 뒤 승패를 확정하세요. 살아 있는 돌과 한 색만 둘러싼 빈 점을 합산하고, 백에는 덤 7.5집을 더합니다. 중간 계가는 현재 형세를 추정합니다. KataGo가 큰 열세라고 연속으로 판단하면 기권합니다.</p><p>18급이 가장 쉽고 1급이 가장 어렵습니다. 급수는 KataGo 사람 모방 모델의 연습용 기준입니다.</p></details>
 </aside>
 </div>
 </main>
@@ -166,6 +166,7 @@ const sizeInput = byId('size'), levelInput = byId('level');
 for (let level = 18; level >= 1; level--) levelInput.add(new Option(level + '급', level));
 let reviewIndex = null, analysisRequest, computerRequest;
 let counting = false, finalized = false;
+let resigned = false, losingTurns = 0;
 let scoreRequest, estimate, estimateMessage = "", scoreNote = "";
 const deadStones = new Set();
 let player, opponent, size, level, neighbors, board, turn, passes, captures, last, history, seen, cursor, keyboard;
@@ -174,6 +175,8 @@ const margin = 47, span = canvas.width - 2 * margin;
 let pendingPoint = null;
 
 function reset() {
+  resigned = false;
+  losingTurns = 0;
   pendingPoint = null;
   clearScore();
   reviewIndex = null;
@@ -201,7 +204,7 @@ function reset() {
 
 function record(move, point) {
   clearEstimate();
-  history.push({board, turn, passes, captures, last, point});
+  history.push({board, turn, passes, captures, last, point, losingTurns});
   turn = 3 - turn;
   passes = move ? 0 : passes + 1;
   last = move ? point : null;
@@ -215,6 +218,7 @@ function record(move, point) {
 }
 
 function undo() {
+  resigned = false;
   pendingPoint = null;
   clearScore();
   computerRequest?.abort();
@@ -224,14 +228,14 @@ function undo() {
     const count = seen.get(key);
     if (count === 1) seen.delete(key);
     else seen.set(key, count - 1);
-    ({board, turn, passes, captures, last} = history.pop());
+    ({board, turn, passes, captures, last, losingTurns} = history.pop());
   } while (turn !== player && history.length);
   render();
 }
 
 function humanMove(point) {
   pendingPoint = null;
-  if (reviewIndex !== null || counting || turn !== player || passes >= 2) return;
+  if (reviewIndex !== null || counting || resigned || turn !== player || passes >= 2) return;
   const move = point === null ? null : play(board, point, player, neighbors, seen);
   if (move?.error) {
     render(ILLEGAL[move.error]);
@@ -260,6 +264,12 @@ async function computerMove() {
     if (!response.ok) throw new Error('KataGo unavailable');
     const choice = await response.json();
     if (computerRequest !== request) return;
+    losingTurns = choice.severelyBehind === true ? losingTurns + 1 : 0;
+    if (losingTurns >= 3) {
+      resigned = true;
+      render();
+      return;
+    }
     const candidates = [];
     let total = 0;
     if (!choice.pass) {
@@ -500,17 +510,17 @@ function render(message) {
   const reviewing = reviewIndex !== null;
   const score = counting && !reviewing ? currentScore() : null;
   draw(score ?? (reviewing ? null : estimate));
-  byId('estimate-start').hidden = !!score || reviewing;
+  byId('estimate-start').hidden = !!score || reviewing || resigned;
   byId('estimate-start').disabled = !!scoreRequest || !history.length || turn !== player;
   byId('estimate-summary').hidden = !!score || reviewing || !estimateMessage;
   byId('estimate-summary').textContent = estimateMessage;
   byId('scoring').hidden = !score;
-  byId('score-start').hidden = !!score || reviewing;
+  byId('score-start').hidden = !!score || reviewing || resigned;
   byId('score-start').disabled = !history.length || turn !== player;
   const taken = (reviewing && history[reviewIndex]?.captures) || captures;
-  byId('pass').disabled = reviewing || counting || turn !== player || passes >= 2;
+  byId('pass').disabled = reviewing || counting || resigned || turn !== player || passes >= 2;
   byId('undo').disabled = reviewing || counting || !history.some(entry => entry.turn === player);
-  byId('review-toggle').disabled = !reviewing && (!history.length || (turn !== player && passes < 2));
+  byId('review-toggle').disabled = !reviewing && (!history.length || (!resigned && turn !== player && passes < 2));
   byId('review-toggle').textContent = reviewing ? '대국 화면으로' : '복기';
   byId('review').hidden = !reviewing;
   byId('black').textContent = '흑이 잡은 백돌 ' + taken[BLACK];
@@ -524,6 +534,12 @@ function render(message) {
     byId('review-slider').value = reviewIndex;
     byId('review-prev').disabled = reviewIndex === 0;
     byId('review-next').disabled = reviewIndex === history.length;
+    return;
+  }
+  if (resigned) {
+    const winner = player === BLACK ? '흑' : '백';
+    const loser = player === BLACK ? '백' : '흑';
+    byId('status').textContent = winner + ' 불계승 · KataGo(' + loser + ') 기권';
     return;
   }
   if (score) {
@@ -621,7 +637,7 @@ canvas.addEventListener('click', event => {
     toggleDead(cursor);
     return;
   }
-  if (reviewIndex !== null || counting || turn !== player || passes >= 2) return;
+  if (reviewIndex !== null || counting || resigned || turn !== player || passes >= 2) return;
   if (board[cursor] || pendingPoint === cursor) humanMove(cursor);
   else {
     pendingPoint = cursor;
