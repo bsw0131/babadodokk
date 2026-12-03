@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import subprocess
@@ -57,7 +58,7 @@ def download(name):
     return dest
 
 
-def command():
+def command(use_human):
     with LOCK:
         CACHE.mkdir(exist_ok=True)
         executable = CACHE / "katago"
@@ -69,25 +70,28 @@ def command():
             executable.chmod(0o700)
             (CACHE / "engine.zip").unlink()
         model = download("model.txt.gz")
-        human = download("human.bin.gz")
+        human = download("human.bin.gz") if use_human else None
     return [
         str(executable), "analysis", "-config", str(config), "-model", str(model),
-        "-human-model", str(human),
+        *(["-human-model", str(human)] if human else []),
         "-override-config",
         "numAnalysisThreads=1,numSearchThreadsPerAnalysisThread=2,nnMaxBatchSize=4,logToStderr=true",
     ]
 
 
 def request_query(payload):
-    size, level, moves = payload["size"], payload["level"], payload["moves"]
-    if type(level) is not int or not 1 <= level <= 18 or type(size) is not int or size not in (13, 19):
+    size, moves = payload["size"], payload["moves"]
+    mode = payload.get("mode", "move")
+    if type(size) is not int or size not in (13, 19) or mode not in ("move", "estimate", "final"):
         raise ValueError
-    computer_color = payload.get("computerColor", "W")
-    if computer_color not in ("B", "W") or not isinstance(moves, list) or len(moves) > 1000:
+    if not isinstance(moves, list) or len(moves) > 1000:
         raise ValueError
-    next_color = "W" if len(moves) % 2 else "B"
-    if next_color != computer_color:
-        raise ValueError
+    if mode == "move":
+        level = payload["level"]
+        if type(level) is not int or not 1 <= level <= 18:
+            raise ValueError
+        if payload.get("computerColor", "W") != ("W" if len(moves) % 2 else "B"):
+            raise ValueError
     for i, move in enumerate(moves):
         if not isinstance(move, list) or len(move) != 2:
             raise ValueError
@@ -100,6 +104,16 @@ def request_query(payload):
             or int(point[1:]) > size
         ):
             raise ValueError
+    if mode != "move":
+        # The final pair of passes stops the game. Let KataGo play out the
+        # position immediately before those passes to identify unremoved stones.
+        if mode == "final" and len(moves) >= 2 and all(move[1] == "pass" for move in moves[-2:]):
+            moves = moves[:-2]
+        return dict(
+            id="score", rules="chinese", komi=7.5, boardXSize=size, boardYSize=size,
+            moves=moves, maxVisits=240 if mode == "final" else 160, includeOwnership=True,
+            overrideSettings=dict(reportAnalysisWinratesAs="BLACK", ignorePreRootHistory=False),
+        )
     return dict(
         id="human-move", rules="chinese", komi=7.5, boardXSize=size, boardYSize=size,
         moves=moves, maxVisits=32, includePolicy=True,
@@ -127,16 +141,26 @@ class handler(BaseHTTPRequestHandler):
             return self.respond(400, {"error": "Invalid game record"})
         stage = "assets"
         try:
-            engine_command = command()
+            choosing_move = query["id"] == "human-move"
+            engine_command = command(choosing_move)
             stage = "engine"
             run = subprocess.run(
                 engine_command, input=json.dumps(query) + "\n",
                 text=True, capture_output=True, cwd=CACHE, timeout=30, check=True,
                 env={**os.environ, "APPIMAGE_EXTRACT_AND_RUN": "1", "TMPDIR": str(CACHE)},
             )
-            result = next(
-                item for item in map(json.loads, run.stdout.splitlines()) if "humanPolicy" in item
-            )
+            field = "humanPolicy" if choosing_move else "ownership"
+            result = next(item for item in map(json.loads, run.stdout.splitlines()) if field in item)
+            if not choosing_move:
+                ownership = result["ownership"]
+                lead = result.get("rootInfo", {}).get("scoreLead")
+                if (
+                    len(ownership) != query["boardXSize"] ** 2
+                    or not all(isinstance(value, (float, int)) and math.isfinite(value) for value in ownership)
+                    or not isinstance(lead, (float, int)) or not math.isfinite(lead)
+                ):
+                    raise ValueError("Invalid score estimate")
+                return self.respond(200, {"ownership": ownership, "lead": lead})
             policy = result["humanPolicy"]
             if len(policy) != query["boardXSize"] ** 2 + 1:
                 raise ValueError("Wrong policy size")
