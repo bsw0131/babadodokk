@@ -321,11 +321,40 @@ function toggleDead(point) {
   render();
 }
 
+function trappedInAtari(stones, liberties, color) {
+  if (liberties.size !== 1) return false;
+  const enemy = 3 - color;
+  const liberty = liberties.values().next().value;
+  // Treat a ko or a possible local saving capture conservatively.
+  const capture = play(board, liberty, enemy, neighbors, seen);
+  if (capture.error || capture.captured < stones.size) return false;
+  const withCapture = new Map(seen);
+  withCapture.set(capture.key, 1);
+  if (capture.captured === 1) {
+    const recapture = play(capture.board, stones.values().next().value, color, neighbors, withCapture);
+    if (recapture.error === 'repeat' || recapture.captured > 0) return false;
+  }
+  const hypothetical = new Map();
+  if (!play(board, liberty, color, neighbors, hypothetical).error) return false;
+  const checked = new Set();
+  for (const stone of stones) {
+    for (const next of neighbors[stone]) {
+      if (board[next] !== enemy || checked.has(next)) continue;
+      const groupAtRisk = group(board, next, neighbors);
+      for (const member of groupAtRisk.stones) checked.add(member);
+      if (groupAtRisk.liberties.size !== 1) continue;
+      const rescue = groupAtRisk.liberties.values().next().value;
+      if (!play(board, rescue, color, neighbors, hypothetical).error) return false;
+    }
+  }
+  return true;
+}
+
 function markDead(ownership) {
   const visited = new Set();
   for (let point = 0; point < board.length; point++) {
     if (!board[point] || visited.has(point)) continue;
-    const stones = group(board, point, neighbors).stones;
+    const {stones, liberties} = group(board, point, neighbors);
     const ownSide = board[point] === BLACK ? 1 : -1;
     let total = 0;
     let confident = true;
@@ -335,7 +364,9 @@ function markDead(ownership) {
       total += likelihood;
       if (likelihood > -0.75) confident = false;
     }
-    if (confident && total / stones.size <= -0.85) {
+    const average = total / stones.size;
+    if ((confident && average <= -0.85) ||
+        (average <= -0.45 && trappedInAtari(stones, liberties, board[point]))) {
       for (const stone of stones) deadStones.add(stone);
     }
   }
