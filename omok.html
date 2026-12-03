@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>오목 연습실</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui,sans-serif;background:#131918;color:#f3efe5}*{box-sizing:border-box}
+body{margin:0}main{max-width:1040px;margin:auto;padding:clamp(12px,4vw,44px)}
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid #38443f;margin-bottom:20px;padding-bottom:14px}
+h1{margin:0;font-size:clamp(27px,5vw,42px)}nav{display:flex;gap:16px}a{color:#bde2c5}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:22px;align-items:start}
+canvas{width:100%;height:auto;display:block;border-radius:12px;background:#dca85e;box-shadow:0 10px 35px #0006;touch-action:manipulation}
+aside{padding:16px;background:#202a26;border:1px solid #38443f;border-radius:12px}label{display:grid;gap:6px}
+button,select{font:inherit;color:inherit;border:1px solid #56685e;border-radius:8px;padding:9px;background:#293630;min-height:43px}
+button{cursor:pointer}button:disabled{opacity:.48;cursor:default}:focus-visible{outline:3px solid #d8f3ac;outline-offset:2px}
+.wide{width:100%;margin-top:10px}.primary{background:#bde2c5;color:#14241b;font-weight:750}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+#status{min-height:2.5em;margin:15px 0 8px;font-weight:750}
+#review,details{margin-top:14px}#review input{width:100%}details p{font-size:.9rem;line-height:1.55}summary{cursor:pointer}
+@media(max-width:730px){.layout{grid-template-columns:1fr;gap:13px}}
+</style>
+</head>
+<body><main>
+<header><h1>오목 연습실</h1><nav aria-label="다른 게임"><a href="/">바둑</a><a href="/janggi.html">장기</a></nav></header>
+<div class="layout">
+<canvas id="board" width="900" height="900" tabindex="0" aria-label="15×15 오목판. 방향키로 선택하고 Enter로 착수합니다." aria-describedby="status"></canvas>
+<aside>
+<label>컴퓨터 난이도<select id="level"></select></label>
+<button class="primary wide" id="start">새 대국</button>
+<p id="status" role="status"></p>
+<div class="actions"><button id="undo">무르기</button><button id="review-toggle">복기</button></div>
+<section id="review" aria-label="복기" hidden>
+<p id="review-label" role="status"></p><input id="review-slider" type="range" min="0" aria-label="복기할 수">
+<div class="actions"><button id="prev">이전 수</button><button id="next">다음 수</button></div>
+</section>
+<details><summary>대국 규칙</summary><p>흑이 먼저 둡니다. 가로·세로·대각선으로 돌을 다섯 개 이상 연달아 놓으면 이기는 자유룰입니다. 금수는 없으며, 판이 가득 차면 무승부입니다. 급수는 연습용 난이도입니다.</p></details>
+</aside></div></main>
+<script>
+'use strict';
+const SIDE = 15, LENGTH = SIDE * SIDE, HUMAN = 1, CPU = 2;
+const DIRECTIONS = [[1,0],[0,1],[1,1],[1,-1]];
+const LETTERS = 'ABCDEFGHJKLMNOP';
+const byId = id => document.getElementById(id);
+const inside = (x,y) => x>=0 && x<SIDE && y>=0 && y<SIDE;
+const pointAt = (x,y) => y*SIDE+x;
+const coords = point => [point%SIDE,Math.floor(point/SIDE)];
+const name = point => LETTERS[point%SIDE]+(SIDE-Math.floor(point/SIDE));
+const colorName = color => color===HUMAN ? '흑' : '백';
+
+function line(board,point,color,dx,dy) {
+  const [x,y] = coords(point);
+  const points = [point];
+  let open = 0;
+  for (const sign of [-1,1]) {
+    let tx=x+sign*dx, ty=y+sign*dy;
+    while (inside(tx,ty) && board[pointAt(tx,ty)]===color) {
+      points.push(pointAt(tx,ty));
+      tx+=sign*dx;
+      ty+=sign*dy;
+    }
+    if (inside(tx,ty) && !board[pointAt(tx,ty)]) open++;
+  }
+  return {points,open};
+}
+
+function winningLine(board,point,color) {
+  for (const [dx,dy] of DIRECTIONS) {
+    const run = line(board,point,color,dx,dy).points;
+    if (run.length>=5) return run;
+  }
+  return [];
+}
+
+function value(board,point,color) {
+  let total = 0;
+  for (const [dx,dy] of DIRECTIONS) {
+    const {points,open} = line(board,point,color,dx,dy);
+    if (points.length>=5) return 100000;
+    if (!open) continue;
+    const weights = [0,1,7,34,360];
+    total += weights[points.length] * (open===2 ? 3 : 1);
+  }
+  return total;
+}
+
+function candidates(board) {
+  const nearby = new Set();
+  for (let i=0;i<LENGTH;i++) {
+    if (!board[i]) continue;
+    const [x,y] = coords(i);
+    for (let dy=-2;dy<=2;dy++) {
+      for (let dx=-2;dx<=2;dx++) {
+        const point = pointAt(x+dx,y+dy);
+        if (inside(x+dx,y+dy) && !board[point]) nearby.add(point);
+      }
+    }
+  }
+  return nearby.size ? [...nearby] : [Math.floor(LENGTH/2)];
+}
+
+function choose(board,level,random=Math.random) {
+  const strength = (18-level)/17;
+  const ranked = candidates(board).map(point => {
+    const attack = value(board,point,CPU);
+    const defense = value(board,point,HUMAN);
+    const [x,y] = coords(point);
+    const centrality = 14-Math.abs(x-7)-Math.abs(y-7);
+    return {point,attack,defense,score:Math.log1p(attack)
+      +(0.48+strength*0.95)*Math.log1p(defense)+centrality*0.025
+      +random()*(0.05+4.4*(1-strength)**2)};
+  });
+  const win = ranked.find(candidate=>candidate.attack===100000);
+  if (win) return win.point;
+  const threats = ranked.filter(candidate=>candidate.defense===100000);
+  if (threats.length && random()<0.3+0.7*strength) {
+    return threats.reduce((best,next)=>next.score>best.score ? next : best).point;
+  }
+  return ranked.reduce((best,next)=>next.score>best.score ? next : best).point;
+}
+
+const canvas = byId('board');
+const ctx = canvas.getContext('2d');
+const margin = 43, step = (canvas.width-2*margin)/(SIDE-1);
+for (let level=18;level>=1;level--) byId('level').add(new Option(level+'급',level));
+let board, moves, level, turn, win, result, review, cursor, keyboard, timer;
+
+function reset() {
+  clearTimeout(timer);
+  board = new Uint8Array(LENGTH);
+  moves = [];
+  turn = HUMAN;
+  level = Number(byId('level').value);
+  win = [];
+  result = '';
+  review = null;
+  cursor = Math.floor(LENGTH/2);
+  keyboard = false;
+  render();
+}
+
+function place(point) {
+  if (result || board[point]) return;
+  board[point] = turn;
+  moves.push({point,color:turn});
+  win = winningLine(board,point,turn);
+  if (win.length) result = colorName(turn)+' 승 · 오목';
+  else if (moves.length===LENGTH) result = '무승부';
+  turn = 3-turn;
+  render();
+  if (!result && turn===CPU) timer = setTimeout(()=>place(choose(board,level)),170);
+}
+
+function humanMove(point) {
+  if (turn!==HUMAN || review!==null || result) return;
+  if (board[point]) {
+    render('이미 돌이 있는 자리입니다.');
+    return;
+  }
+  place(point);
+}
+
+function undo() {
+  clearTimeout(timer);
+  if (moves.at(-1)?.color===CPU) board[moves.pop().point] = 0;
+  if (moves.at(-1)?.color===HUMAN) board[moves.pop().point] = 0;
+  turn = HUMAN;
+  result = '';
+  win = [];
+  render();
+}
+
+function draw() {
+  const wood = ctx.createLinearGradient(0,0,900,900);
+  wood.addColorStop(0,'#efbc76');
+  wood.addColorStop(1,'#ca8744');
+  ctx.fillStyle = wood;
+  ctx.fillRect(0,0,900,900);
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = '#51351f';
+  ctx.fillStyle = '#51351f';
+  ctx.font = '16px system-ui';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.beginPath();
+  for (let i=0;i<SIDE;i++) {
+    const p = margin+i*step;
+    ctx.moveTo(margin,p);
+    ctx.lineTo(900-margin,p);
+    ctx.moveTo(p,margin);
+    ctx.lineTo(p,900-margin);
+    ctx.fillText(LETTERS[i],p,18);
+    ctx.fillText(SIDE-i,18,p);
+  }
+  ctx.stroke();
+  for (const [x,y] of [[3,3],[3,11],[7,7],[11,3],[11,11]]) {
+    ctx.beginPath();
+    ctx.arc(margin+x*step,margin+y*step,4,0,Math.PI*2);
+    ctx.fill();
+  }
+  const visible = review===null ? moves : moves.slice(0,review);
+  for (const {point,color} of visible) {
+    const [cx,cy] = coords(point);
+    const x=margin+cx*step, y=margin+cy*step, radius=step*0.44;
+    const gradient = ctx.createRadialGradient(x-radius*.35,y-radius*.35,1,x,y,radius);
+    gradient.addColorStop(0,color===HUMAN?'#5c6565':'#fffdf3');
+    gradient.addColorStop(1,color===HUMAN?'#0a0d0d':'#bfbdaf');
+    ctx.fillStyle = gradient;
+    ctx.beginPath();
+    ctx.arc(x,y,radius,0,Math.PI*2);
+    ctx.fill();
+    if (point===visible.at(-1).point || (visible.length===moves.length && win.includes(point))) {
+      ctx.fillStyle = color===HUMAN?'#f8d775':'#75441f';
+      ctx.beginPath();
+      ctx.arc(x,y,step*.09,0,Math.PI*2);
+      ctx.fill();
+    }
+  }
+  if (keyboard && review===null && !result) {
+    const [x,y] = coords(cursor);
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#005d46';
+    ctx.strokeRect(margin+x*step-step/2,margin+y*step-step/2,step,step);
+  }
+}
+
+function render(message) {
+  draw();
+  const reviewing = review!==null;
+  byId('status').textContent = reviewing ? '복기 중'
+    : message ?? (result || (turn===CPU ? '컴퓨터가 생각 중입니다…' : '흑 차례 · 컴퓨터 '+level+'급'));
+  byId('undo').disabled = reviewing || !moves.length;
+  byId('review-toggle').disabled = !reviewing && (!moves.length || (turn===CPU && !result));
+  byId('review-toggle').textContent = reviewing ? '대국 화면' : '복기';
+  byId('review').hidden = !reviewing;
+  if (reviewing) {
+    const last = moves[review-1];
+    byId('review-label').textContent = review+' / '+moves.length+'수'
+      +(last ? ' · '+colorName(last.color)+' '+name(last.point) : ' · 시작');
+    byId('review-slider').max = moves.length;
+    byId('review-slider').value = review;
+    byId('prev').disabled = review===0;
+    byId('next').disabled = review===moves.length;
+  }
+}
+
+function showReview(at) {
+  review = at;
+  render();
+}
+
+canvas.addEventListener('click',event=>{
+  const bounds = canvas.getBoundingClientRect();
+  const x = Math.round(((event.clientX-bounds.left)*canvas.width/bounds.width-margin)/step);
+  const y = Math.round(((event.clientY-bounds.top)*canvas.height/bounds.height-margin)/step);
+  keyboard = false;
+  if (inside(x,y)) {
+    cursor = pointAt(x,y);
+    humanMove(cursor);
+  }
+});
+canvas.addEventListener('keydown',event=>{
+  if (event.key==='Enter' || event.key===' ') {
+    event.preventDefault();
+    humanMove(cursor);
+    return;
+  }
+  const delta = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
+  if (!Array.isArray(delta)) return;
+  event.preventDefault();
+  const [x,y] = coords(cursor);
+  if (inside(x+delta[0],y+delta[1])) cursor=pointAt(x+delta[0],y+delta[1]);
+  keyboard = true;
+  draw();
+});
+byId('start').addEventListener('click',reset);
+byId('undo').addEventListener('click',undo);
+byId('review-toggle').addEventListener('click',()=>showReview(review===null ? moves.length : null));
+byId('review-slider').addEventListener('input',event=>showReview(Number(event.target.value)));
+byId('prev').addEventListener('click',()=>showReview(review-1));
+byId('next').addEventListener('click',()=>showReview(review+1));
+reset();
+</script>
+</body></html>
