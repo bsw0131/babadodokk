@@ -40,7 +40,7 @@ label{display:grid;gap:6px}button,select{font:inherit;border:1px solid #56685e;b
 <button id="analyze" style="margin-top:8px">KataGo 분석</button>
 <div id="analysis-result" role="status"></div>
 </section>
-<details><summary>대국 규칙과 계가</summary><p>돌은 선이 교차하는 곳에 놓습니다. 상하좌우로 이어진 돌의 빈 이웃이 모두 막히면 잡힙니다. 자살수와 같은 판에서 같은 차례가 반복되는 착수는 금지됩니다.</p><p>연속 두 번 패스하면 판 위의 돌과 한 색만 둘러싼 빈 점을 합산합니다. 백 덤은 7.5집입니다. 죽은 돌은 자동으로 제거하지 않으므로 확실히 잡은 뒤 패스하세요.</p><p>18급이 가장 쉽고 10급이 가장 어렵습니다. 급수는 이 게임에서 사용하는 연습용 단계입니다.</p></details>
+<details><summary>대국 규칙과 계가</summary><p>돌은 선이 교차하는 곳에 놓습니다. 상하좌우로 이어진 돌의 빈 이웃이 모두 막히면 잡힙니다. 자살수와 같은 판에서 같은 차례가 반복되는 착수는 금지됩니다.</p><p>연속 두 번 패스하면 판 위의 돌과 한 색만 둘러싼 빈 점을 합산합니다. 백 덤은 7.5집입니다. 죽은 돌은 자동으로 제거하지 않으므로 확실히 잡은 뒤 패스하세요.</p><p>18급이 가장 쉽고 1급이 가장 어렵습니다. 급수는 이 게임에서 사용하는 연습용 단계입니다.</p></details>
 </aside>
 </div>
 </main>
@@ -127,6 +127,8 @@ function areaScore(board, neighbors) {
 // Higher settings value tactical outcomes more consistently and look for immediate replies.
 function chooseMove(board, size, level, neighbors, seen, previousPass, random = Math.random) {
   const strength = (18 - level) / 8;
+  const advanced = Math.max(0, (10 - level) / 9);
+  const randomness = level >= 10 ? 5.8 - 5.1 * strength : 0.7 - 0.58 * advanced;
   const candidates = [];
   const before = previousPass ? areaScore(board, neighbors) : null;
   for (let point = 0; point < board.length; point++) {
@@ -161,7 +163,11 @@ function chooseMove(board, size, level, neighbors, seen, previousPass, random = 
       if (gain <= 0 || (move.own.liberties.size === 1 && !move.captured)) continue;
       score += Math.min(6, gain);
     }
-    score += random() * (5.8 - 5.1 * strength);
+    if (advanced > 0 && !move.captured && adjacent.every(i => board[i] === COMPUTER)) {
+      // Filling a fully surrounded point is usually wasteful and can cost a group its eye.
+      score -= 12 * advanced;
+    }
+    score += random() * randomness;
     candidates.push({point, move, score});
   }
   candidates.sort((a, b) => b.score - a.score);
@@ -194,7 +200,7 @@ function chooseMove(board, size, level, neighbors, seen, previousPass, random = 
 const byId = id => document.getElementById(id);
 const canvas = byId('board'), ctx = canvas.getContext('2d');
 const sizeInput = byId('size'), levelInput = byId('level');
-for (let level = 18; level >= 10; level--) levelInput.add(new Option(level + '급', level));
+for (let level = 18; level >= 1; level--) levelInput.add(new Option(level + '급', level));
 let reviewIndex = null, analysisRequest;
 let size, level, neighbors, board, turn, passes, captures, last, history, seen, timer, cursor, keyboard;
 const margin = 47, span = canvas.width - 2 * margin;
