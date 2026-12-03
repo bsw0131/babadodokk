@@ -82,7 +82,11 @@ def request_query(payload):
     size, level, moves = payload["size"], payload["level"], payload["moves"]
     if type(level) is not int or not 1 <= level <= 18 or type(size) is not int or size not in (13, 19):
         raise ValueError
-    if not isinstance(moves, list) or len(moves) > 1000 or len(moves) % 2 != 1:
+    computer_color = payload.get("computerColor", "W")
+    if computer_color not in ("B", "W") or not isinstance(moves, list) or len(moves) > 1000:
+        raise ValueError
+    next_color = "W" if len(moves) % 2 else "B"
+    if next_color != computer_color:
         raise ValueError
     for i, move in enumerate(moves):
         if not isinstance(move, list) or len(move) != 2:
