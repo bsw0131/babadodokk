@@ -21,7 +21,7 @@ ASSETS = {
     ),
     "model.txt.gz": (
         "https://media.katagotraining.org/uploaded/networks/models/kata1/kata1-b6c96-s175395328-d26788732.txt.gz",
-        "48d6754de3c4754f95bf6a5ca40957a49e5e915aaaeeede133a17b9ccf8fa5fcb",
+        "48d6754de3c4754f95bf6a5ca40957a49e5e915aaaeede133a17b9ccf8fa5fcb",
     ),
     "human.bin.gz": (
         "https://github.com/lightvector/KataGo/releases/download/v1.15.0/b18c384nbt-humanv0.bin.gz",
