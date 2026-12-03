@@ -149,6 +149,13 @@ class handler(BaseHTTPRequestHandler):
             return self.respond(502, {"error": "KataGo did not return a move", "stage": detail})
         except urllib.error.HTTPError as error:
             return self.respond(502, {"error": "KataGo assets unavailable", "stage": f"download-{error.asset}-http-{error.code}"})
-        except (OSError, ValueError, RuntimeError, StopIteration, subprocess.TimeoutExpired):
+        except (OSError, ValueError, RuntimeError, StopIteration, subprocess.TimeoutExpired) as error:
             logging.exception("KataGo move failed")
-        self.respond(502, {"error": "KataGo did not return a move", "stage": stage})
+            detail = type(error).__name__
+            if isinstance(error, urllib.error.URLError):
+                detail += "-" + type(error.reason).__name__
+            elif isinstance(error, OSError):
+                detail += f"-{error.errno}"
+            elif str(error).startswith("Checksum mismatch:"):
+                detail = str(error)
+            return self.respond(502, {"error": "KataGo did not return a move", "stage": stage, "detail": detail})
