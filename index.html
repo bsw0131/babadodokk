@@ -19,7 +19,7 @@ label{display:grid;gap:6px}button,select{font:inherit;border:1px solid #56685e;b
 </head>
 <body>
 <main>
-<header><h1>바둑 연습실</h1><p>흑돌로 시작하는 컴퓨터 대국</p></header>
+<header><h1>바둑 연습실</h1><p>KataGo 상대와 급수별 대국 · 흑돌로 먼저 두세요</p></header>
 <div class="layout">
 <canvas id="board" width="900" height="900" tabindex="0" aria-label="바둑판. 방향키로 교차점을 선택하고 Enter로 착수합니다." aria-describedby="status"></canvas>
 <aside aria-label="대국 설정">
@@ -40,7 +40,7 @@ label{display:grid;gap:6px}button,select{font:inherit;border:1px solid #56685e;b
 <button id="analyze" style="margin-top:8px">KataGo 분석</button>
 <div id="analysis-result" role="status"></div>
 </section>
-<details><summary>대국 규칙과 계가</summary><p>돌은 선이 교차하는 곳에 놓습니다. 상하좌우로 이어진 돌의 빈 이웃이 모두 막히면 잡힙니다. 자살수와 같은 판에서 같은 차례가 반복되는 착수는 금지됩니다.</p><p>연속 두 번 패스하면 판 위의 돌과 한 색만 둘러싼 빈 점을 합산합니다. 백 덤은 7.5집입니다. 죽은 돌은 자동으로 제거하지 않으므로 확실히 잡은 뒤 패스하세요.</p><p>18급이 가장 쉽고 1급이 가장 어렵습니다. 급수는 이 게임에서 사용하는 연습용 단계입니다.</p></details>
+<details><summary>대국 규칙과 계가</summary><p>돌은 선이 교차하는 곳에 놓습니다. 상하좌우로 이어진 돌의 빈 이웃이 모두 막히면 잡힙니다. 자살수와 같은 판에서 같은 차례가 반복되는 착수는 금지됩니다.</p><p>연속 두 번 패스하면 판 위의 돌과 한 색만 둘러싼 빈 점을 합산합니다. 백 덤은 7.5집입니다. 죽은 돌은 자동으로 제거하지 않으므로 확실히 잡은 뒤 패스하세요.</p><p>18급이 가장 쉽고 1급이 가장 어렵습니다. 급수는 KataGo 사람 모방 모델의 연습용 기준입니다.</p></details>
 </aside>
 </div>
 </main>
@@ -201,14 +201,15 @@ const byId = id => document.getElementById(id);
 const canvas = byId('board'), ctx = canvas.getContext('2d');
 const sizeInput = byId('size'), levelInput = byId('level');
 for (let level = 18; level >= 1; level--) levelInput.add(new Option(level + '급', level));
-let reviewIndex = null, analysisRequest;
-let size, level, neighbors, board, turn, passes, captures, last, history, seen, timer, cursor, keyboard;
+let reviewIndex = null, analysisRequest, computerRequest;
+let size, level, neighbors, board, turn, passes, captures, last, history, seen, cursor, keyboard;
 const margin = 47, span = canvas.width - 2 * margin;
 
 function reset() {
   reviewIndex = null;
   clearAnalysis();
-  clearTimeout(timer);
+  computerRequest?.abort();
+  computerRequest = undefined;
   size = Number(sizeInput.value);
   level = Number(levelInput.value);
   neighbors = makeNeighbors(size);
@@ -239,7 +240,8 @@ function record(move, point) {
 }
 
 function undo() {
-  clearTimeout(timer);
+  computerRequest?.abort();
+  computerRequest = undefined;
   do {
     const key = positionKey(board, turn);
     const count = seen.get(key);
@@ -250,7 +252,7 @@ function undo() {
   render();
 }
 
-function humanMove(point) {
+async function humanMove(point) {
   if (reviewIndex !== null || turn !== HUMAN || passes >= 2) return;
   const move = point === null ? null : play(board, point, HUMAN, neighbors, seen);
   if (move?.error) {
@@ -260,11 +262,45 @@ function humanMove(point) {
   record(move, point);
   render();
   if (passes >= 2) return;
-  timer = setTimeout(() => {
-    const choice = chooseMove(board, size, level, neighbors, seen, passes === 1);
-    record(choice?.move ?? null, choice?.point ?? null);
+  const request = new AbortController();
+  computerRequest = request;
+  const moves = history.map(({turn, point}) => [
+    turn === HUMAN ? 'B' : 'W', point === null ? 'pass' : coordinate(point)
+  ]);
+  try {
+    const response = await fetch('/api/computer-move', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({size, level, moves}),
+      signal: request.signal
+    });
+    if (!response.ok) throw new Error('KataGo unavailable');
+    const choice = await response.json();
+    if (computerRequest !== request) return;
+    const candidates = [];
+    let total = 0;
+    if (!choice.pass) {
+      for (let point = 0; point < board.length; point++) {
+        const weight = choice.policy[point];
+        if (!(weight > 0)) continue;
+        const move = play(board, point, COMPUTER, neighbors, seen);
+        if (move.error) continue;
+        total += weight;
+        candidates.push({point, move, total});
+      }
+    }
+    const sample = Math.random() * total;
+    const picked = candidates.find(candidate => sample < candidate.total);
+    record(picked?.move ?? null, picked?.point ?? null);
     render();
-  }, 220);
+  } catch {
+    if (computerRequest === request) {
+      undo();
+      render('KataGo가 응수하지 못했습니다. 같은 수를 다시 둘 수 있습니다.');
+    }
+  } finally {
+    if (computerRequest === request) computerRequest = undefined;
+  }
 }
 
 function draw() {
@@ -358,7 +394,7 @@ function render(message) {
   }
   byId('status').textContent = message ?? (turn === HUMAN
     ? (passes ? '컴퓨터가 패스했습니다. 흑 차례입니다.' : '흑 차례 · 컴퓨터 ' + level + '급')
-    : '컴퓨터가 생각 중입니다…');
+    : 'KataGo가 생각 중입니다…');
 }
 
 function coordinate(point) {
