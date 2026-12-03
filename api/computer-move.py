@@ -117,7 +117,21 @@ def request_query(payload):
     return dict(
         id="human-move", rules="chinese", komi=7.5, boardXSize=size, boardYSize=size,
         moves=moves, maxVisits=32, includePolicy=True,
-        overrideSettings=dict(humanSLProfile=f"rank_{level}k", ignorePreRootHistory=False),
+        overrideSettings=dict(humanSLProfile=f"rank_{level}k", ignorePreRootHistory=False,
+                              reportAnalysisWinratesAs="SIDETOMOVE"),
+    )
+
+
+def severely_behind(query, root):
+    size = query["boardXSize"]
+    min_plies, margin = (64, 18) if size == 13 else (100, 26)
+    if sum(point != "pass" for _, point in query["moves"]) < min_plies:
+        return False
+    winrate = root.get("winrate")
+    lead = root.get("scoreLead")
+    return (
+        isinstance(winrate, (int, float)) and math.isfinite(winrate) and 0 <= winrate <= 0.01
+        and isinstance(lead, (int, float)) and math.isfinite(lead) and lead <= -margin
     )
 
 
@@ -167,6 +181,7 @@ class handler(BaseHTTPRequestHandler):
             best = min(result.get("moveInfos", []), key=lambda move: move["order"], default={})
             return self.respond(200, {
                 "policy": policy, "pass": best.get("move") == "pass",
+                "severelyBehind": severely_behind(query, result.get("rootInfo", {})),
                 "profile": query["overrideSettings"]["humanSLProfile"],
             })
         except subprocess.CalledProcessError as error:
