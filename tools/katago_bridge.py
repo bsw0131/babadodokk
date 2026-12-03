@@ -9,6 +9,7 @@ TOKEN = os.environ["KATAGO_ANALYSIS_TOKEN"]
 COMMAND = [
     os.environ.get("KATAGO_BINARY", "katago"), "analysis",
     "-config", os.environ["KATAGO_CONFIG"], "-model", os.environ["KATAGO_MODEL"],
+    "-override-config", "numAnalysisThreads=1,numSearchThreadsPerAnalysisThread=2,nnMaxBatchSize=4",
 ]
 
 
@@ -18,6 +19,11 @@ class AnalysisHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(json.dumps(body).encode())
+
+    def do_GET(self):
+        if self.path == "/healthz":
+            return self.send_json(200, {"status": "ok"})
+        self.send_json(404, {"error": "Not found"})
 
     def do_POST(self):
         if self.path != "/analyze":
@@ -50,4 +56,4 @@ class AnalysisHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    HTTPServer(("127.0.0.1", int(os.environ.get("PORT", "8080"))), AnalysisHandler).serve_forever()
+    HTTPServer((os.environ.get("KATAGO_BIND", "127.0.0.1"), int(os.environ.get("PORT", "8080"))), AnalysisHandler).serve_forever()
