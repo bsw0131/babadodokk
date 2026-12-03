@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>바둑 연습실</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#131918;color:#f3efe5}
+*{box-sizing:border-box}body{margin:0}main{max-width:1120px;margin:auto;padding:clamp(14px,4vw,48px)}
+header{border-bottom:1px solid #38443f;margin-bottom:24px;padding-bottom:16px}h1{font-size:clamp(28px,5vw,46px);margin:0}header p{margin:6px 0 0;color:#bac9bf}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:24px;align-items:start}
+canvas{width:100%;height:auto;display:block;border-radius:14px;background:#dca85e;box-shadow:0 12px 38px #0005;touch-action:manipulation}
+aside{background:#202a26;border:1px solid #38443f;border-radius:14px;padding:18px}.settings,.actions,.captures{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+label{display:grid;gap:6px}button,select{font:inherit;border:1px solid #56685e;border-radius:8px;padding:10px;background:#293630;color:inherit}button{cursor:pointer}button:disabled{opacity:.45;cursor:default}button:focus-visible,select:focus-visible,canvas:focus-visible{outline:3px solid #a4d3b4;outline-offset:3px}
+#start{width:100%;margin-top:12px;background:#bde2c5;color:#14241b;font-weight:750}hr{border:0;border-top:1px solid #435349;margin:18px 0}
+#status{font-weight:750;min-height:3em;margin:0 0 12px}.captures,details{margin-top:16px;color:#cfdbd1}summary{cursor:pointer}details p{font-size:.9rem;line-height:1.6}
+@media(max-width:760px){.layout{grid-template-columns:1fr;gap:14px}header{margin-bottom:14px}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>바둑 연습실</h1><p>흑돌로 시작하는 컴퓨터 대국</p></header>
+<div class="layout">
+<canvas id="board" width="900" height="900" tabindex="0" aria-label="바둑판. 방향키로 교차점을 선택하고 Enter로 착수합니다." aria-describedby="status"></canvas>
+<aside aria-label="대국 설정">
+<div class="settings">
+<label>바둑판<select id="size"><option value="13">13 × 13</option><option value="19">19 × 19</option></select></label>
+<label>컴퓨터<select id="level"></select></label>
+</div>
+<button id="start">새 대국</button>
+<hr>
+<p id="status" role="status"></p>
+<div class="actions"><button id="pass">패스</button><button id="undo">무르기</button></div>
+<div class="captures"><span id="black"></span><span id="white"></span></div>
+<details><summary>대국 규칙과 계가</summary><p>돌은 선이 교차하는 곳에 놓습니다. 상하좌우로 이어진 돌의 빈 이웃이 모두 막히면 잡힙니다. 자살수와 같은 판에서 같은 차례가 반복되는 착수는 금지됩니다.</p><p>연속 두 번 패스하면 판 위의 돌과 한 색만 둘러싼 빈 점을 합산합니다. 백 덤은 7.5집입니다. 죽은 돌은 자동으로 제거하지 않으므로 확실히 잡은 뒤 패스하세요.</p><p>18급이 가장 쉽고 10급이 가장 어렵습니다. 급수는 이 게임에서 사용하는 연습용 단계입니다.</p></details>
+</aside>
+</div>
+</main>
+<script>
+'use strict';
+const HUMAN = 1, COMPUTER = 2, KOMI = 7.5;
+const ILLEGAL = { occupied: '이미 돌이 놓여 있습니다.', suicide: '자살수는 둘 수 없습니다.', repeat: '이전과 같은 판과 차례를 반복할 수 없습니다.' };
+
+function makeNeighbors(size) {
+  return Array.from({length: size * size}, (_, i) => {
+    const points = [];
+    if (i % size > 0) points.push(i - 1);
+    if (i % size < size - 1) points.push(i + 1);
+    if (i >= size) points.push(i - size);
+    if (i < size * (size - 1)) points.push(i + size);
+    return points;
+  });
+}
+
+function group(board, start, neighbors) {
+  const stones = new Set([start]);
+  const liberties = new Set();
+  for (const point of stones) {
+    for (const next of neighbors[point]) {
+      if (board[next] === board[start]) stones.add(next);
+      else if (!board[next]) liberties.add(next);
+    }
+  }
+  return {stones, liberties};
+}
+
+function positionKey(board, turn) {
+  return turn + ':' + board.join('');
+}
+
+function play(board, point, color, neighbors, seen) {
+  if (board[point]) return {error: 'occupied'};
+  const next = board.slice();
+  next[point] = color;
+  const enemy = 3 - color;
+  let captured = 0;
+  const checked = new Set();
+  for (const adjacent of neighbors[point]) {
+    if (next[adjacent] !== enemy || checked.has(adjacent)) continue;
+    const opponents = group(next, adjacent, neighbors);
+    for (const stone of opponents.stones) {
+      checked.add(stone);
+      if (!opponents.liberties.size) {
+        next[stone] = 0;
+        captured++;
+      }
+    }
+  }
+  const own = group(next, point, neighbors);
+  if (!own.liberties.size) return {error: 'suicide'};
+  const key = positionKey(next, enemy);
+  if (seen.has(key)) return {error: 'repeat'};
+  return {board: next, own, captured, key};
+}
+
+function areaScore(board, neighbors) {
+  const scores = [0, 0, KOMI];
+  const visited = new Set();
+  for (let i = 0; i < board.length; i++) {
+    if (board[i]) {
+      scores[board[i]]++;
+      continue;
+    }
+    if (visited.has(i)) continue;
+    const region = new Set([i]);
+    const borders = new Set();
+    for (const point of region) {
+      visited.add(point);
+      for (const next of neighbors[point]) {
+        if (board[next]) borders.add(board[next]);
+        else region.add(next);
+      }
+    }
+    if (borders.size === 1) scores[borders.values().next().value] += region.size;
+  }
+  return scores;
+}
+
+// Higher settings value tactical outcomes more consistently and look for immediate replies.
+function chooseMove(board, size, level, neighbors, seen, previousPass, random = Math.random) {
+  const strength = (18 - level) / 8;
+  const candidates = [];
+  const before = previousPass ? areaScore(board, neighbors) : null;
+  for (let point = 0; point < board.length; point++) {
+    const move = play(board, point, COMPUTER, neighbors, seen);
+    if (move.error) continue;
+    const adjacent = neighbors[point];
+    const contacts = adjacent.filter(i => board[i] === HUMAN).length;
+    const edge = Math.min(point % size, size - 1 - point % size, Math.floor(point / size), size - 1 - Math.floor(point / size));
+    const reach = Math.min(edge, 3);
+    let pressure = 0;
+    let rescue = 0;
+    const checked = new Set();
+    for (const next of adjacent) {
+      if (!board[next] || checked.has(next)) continue;
+      const old = group(board, next, neighbors);
+      for (const stone of old.stones) checked.add(stone);
+      if (board[next] === HUMAN && move.board[next] && old.liberties.size === 2) {
+        pressure += Math.min(5, old.stones.size);
+      }
+      if (board[next] === COMPUTER && old.liberties.size === 1 && move.own.liberties.size > 1) {
+        rescue += old.stones.size;
+      }
+    }
+    let score = 0.45 * reach + 0.22 * Math.min(move.own.liberties.size, 5) + 0.25 * contacts;
+    score += (0.8 + 2.8 * strength) * move.captured + strength * (0.9 * pressure + 2.7 * rescue);
+    if (move.own.liberties.size === 1) {
+      score -= (0.6 + 2.9 * strength) * Math.min(12, move.own.stones.size);
+    }
+    if (before) {
+      const after = areaScore(move.board, neighbors);
+      const gain = (after[COMPUTER] - after[HUMAN]) - (before[COMPUTER] - before[HUMAN]);
+      if (gain <= 0 || (move.own.liberties.size === 1 && !move.captured)) continue;
+      score += Math.min(6, gain);
+    }
+    score += random() * (5.8 - 5.1 * strength);
+    candidates.push({point, move, score});
+  }
+  candidates.sort((a, b) => b.score - a.score);
+  if (!candidates.length) return null;
+  if (strength >= 0.5) {
+    const shortlist = candidates.slice(0, 4 + Math.round(strength * 8));
+    for (const candidate of shortlist) {
+      const move = candidate.move;
+      const threats = new Set();
+      const checked = new Set();
+      for (let i = 0; i < board.length; i++) {
+        if (move.board[i] !== COMPUTER || checked.has(i)) continue;
+        const stones = group(move.board, i, neighbors);
+        for (const stone of stones.stones) checked.add(stone);
+        if (stones.liberties.size === 1) threats.add(stones.liberties.values().next().value);
+      }
+      let worst = 0;
+      for (const reply of threats) {
+        const result = play(move.board, reply, HUMAN, neighbors, seen);
+        if (!result.error) worst = Math.max(worst, result.captured);
+      }
+      candidate.score -= strength * 1.7 * worst;
+    }
+    shortlist.sort((a, b) => b.score - a.score);
+    return shortlist[0];
+  }
+  return candidates[0];
+}
+
+const byId = id => document.getElementById(id);
+const canvas = byId('board'), ctx = canvas.getContext('2d');
+const sizeInput = byId('size'), levelInput = byId('level');
+for (let level = 18; level >= 10; level--) levelInput.add(new Option(level + '급', level));
+let size, level, neighbors, board, turn, passes, captures, last, history, seen, timer, cursor, keyboard;
+const margin = 47, span = canvas.width - 2 * margin;
+
+function reset() {
+  clearTimeout(timer);
+  size = Number(sizeInput.value);
+  level = Number(levelInput.value);
+  neighbors = makeNeighbors(size);
+  board = new Uint8Array(size * size);
+  turn = HUMAN;
+  passes = 0;
+  captures = [0, 0, 0];
+  last = null;
+  history = [];
+  seen = new Map([[positionKey(board, turn), 1]]);
+  cursor = Math.floor(size / 2) * (size + 1);
+  keyboard = false;
+  render();
+}
+
+function record(move, point) {
+  history.push({board, turn, passes, captures, last});
+  turn = 3 - turn;
+  passes = move ? 0 : passes + 1;
+  last = move ? point : null;
+  if (move) {
+    board = move.board;
+    captures = captures.slice();
+    captures[3 - turn] += move.captured;
+  }
+  const key = positionKey(board, turn);
+  seen.set(key, (seen.get(key) || 0) + 1);
+}
+
+function undo() {
+  clearTimeout(timer);
+  do {
+    const key = positionKey(board, turn);
+    const count = seen.get(key);
+    if (count === 1) seen.delete(key);
+    else seen.set(key, count - 1);
+    ({board, turn, passes, captures, last} = history.pop());
+  } while (turn !== HUMAN && history.length);
+  render();
+}
+
+function humanMove(point) {
+  if (turn !== HUMAN || passes >= 2) return;
+  const move = point === null ? null : play(board, point, HUMAN, neighbors, seen);
+  if (move?.error) {
+    render(ILLEGAL[move.error]);
+    return;
+  }
+  record(move, point);
+  render();
+  if (passes >= 2) return;
+  timer = setTimeout(() => {
+    const choice = chooseMove(board, size, level, neighbors, seen, passes === 1);
+    record(choice?.move ?? null, choice?.point ?? null);
+    render();
+  }, 220);
+}
+
+function draw() {
+  const step = span / (size - 1);
+  const wood = ctx.createLinearGradient(0, 0, 900, 900);
+  wood.addColorStop(0, '#efbc76');
+  wood.addColorStop(1, '#ca8744');
+  ctx.fillStyle = wood;
+  ctx.fillRect(0, 0, 900, 900);
+  ctx.strokeStyle = '#54361e';
+  ctx.lineWidth = 1.5;
+  ctx.fillStyle = '#51351f';
+  ctx.font = '17px system-ui';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.beginPath();
+  const letters = 'ABCDEFGHJKLMNOPQRST';
+  for (let i = 0; i < size; i++) {
+    const p = margin + i * step;
+    ctx.moveTo(margin, p); ctx.lineTo(margin + span, p);
+    ctx.moveTo(p, margin); ctx.lineTo(p, margin + span);
+    ctx.fillText(letters[i], p, 22);
+    ctx.fillText(letters[i], p, 878);
+    ctx.fillText(size - i, 22, p);
+    ctx.fillText(size - i, 878, p);
+  }
+  ctx.stroke();
+  const middle = Math.floor(size / 2), far = size - 4;
+  const stars = size === 19
+    ? [3, middle, far].flatMap(x => [3, middle, far].map(y => [x, y]))
+    : [[3, 3], [3, far], [far, 3], [far, far], [middle, middle]];
+  for (const [x, y] of stars) {
+    ctx.beginPath();
+    ctx.arc(margin + x * step, margin + y * step, 4, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+  for (let i = 0; i < board.length; i++) {
+    const x = margin + i % size * step, y = margin + Math.floor(i / size) * step;
+    if (board[i]) {
+      const radius = step * 0.46;
+      const stone = ctx.createRadialGradient(x - radius / 3, y - radius / 3, 1, x, y, radius);
+      stone.addColorStop(0, board[i] === HUMAN ? '#586165' : '#fffdf2');
+      stone.addColorStop(1, board[i] === HUMAN ? '#080b0d' : '#c8c7bd');
+      ctx.fillStyle = stone;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, 2 * Math.PI);
+      ctx.fill();
+      if (i === last) {
+        ctx.fillStyle = board[i] === HUMAN ? '#f8db8e' : '#815329';
+        ctx.beginPath();
+        ctx.arc(x, y, step * 0.105, 0, 2 * Math.PI);
+        ctx.fill();
+      }
+    }
+    if (keyboard && i === cursor) {
+      ctx.strokeStyle = '#005a43';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(x - step * 0.43, y - step * 0.43, step * 0.86, step * 0.86);
+    }
+  }
+}
+
+function render(message) {
+  draw();
+  byId('pass').disabled = turn !== HUMAN || passes >= 2;
+  byId('undo').disabled = history.length === 0;
+  byId('black').textContent = '흑 잡은 돌 ' + captures[HUMAN];
+  byId('white').textContent = '백 잡은 돌 ' + captures[COMPUTER];
+  if (passes >= 2) {
+    const [, black, white] = areaScore(board, neighbors);
+    message = (black > white ? '흑' : '백') + ' ' + Math.abs(black - white) + '집 승 · 흑 ' + black + ' / 백 ' + white;
+  }
+  byId('status').textContent = message ?? (turn === HUMAN
+    ? (passes ? '컴퓨터가 패스했습니다. 흑 차례입니다.' : '흑 차례 · 컴퓨터 ' + level + '급')
+    : '컴퓨터가 생각 중입니다…');
+}
+
+canvas.addEventListener('click', event => {
+  const box = canvas.getBoundingClientRect();
+  const column = Math.round(((event.clientX - box.left) / box.width * canvas.width - margin) / span * (size - 1));
+  const row = Math.round(((event.clientY - box.top) / box.height * canvas.height - margin) / span * (size - 1));
+  keyboard = false;
+  if (row >= 0 && row < size && column >= 0 && column < size) {
+    cursor = row * size + column;
+    humanMove(cursor);
+  }
+});
+canvas.addEventListener('keydown', event => {
+  const movement = {ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0]};
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    humanMove(cursor);
+  } else if (Object.hasOwn(movement, event.key)) {
+    event.preventDefault();
+    const [dx, dy] = movement[event.key];
+    const clamp = value => Math.max(0, Math.min(size - 1, value));
+    cursor = clamp(Math.floor(cursor / size) + dy) * size + clamp(cursor % size + dx);
+    keyboard = true;
+    draw();
+  }
+});
+byId('pass').addEventListener('click', () => humanMove(null));
+byId('undo').addEventListener('click', undo);
+byId('start').addEventListener('click', reset);
+reset();
+</script>
+</body>
+</html>
