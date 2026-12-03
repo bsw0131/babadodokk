@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>장기 연습실</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui,sans-serif;background:#131918;color:#f3efe5}*{box-sizing:border-box}
+body{margin:0}main{max-width:1050px;margin:auto;padding:clamp(12px,4vw,44px)}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid #38443f;margin-bottom:20px;padding-bottom:14px}h1{margin:0;font-size:clamp(27px,5vw,42px)}a{color:#bde2c5}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:22px;align-items:start}
+.board{position:relative;aspect-ratio:9/10;border-radius:12px;background:#d5a065;box-shadow:0 10px 35px #0006;overflow:hidden;touch-action:manipulation}
+canvas,.squares{position:absolute;width:100%;height:100%;inset:0}.squares{display:grid;grid-template-columns:repeat(9,1fr);grid-template-rows:repeat(10,1fr)}
+.square{border:0;background:none;padding:0;display:grid;place-items:center;position:relative;min-width:0;cursor:pointer}
+.square.last{background:#fff0b238}.square.selected{background:#f5e59683}
+.square.target::after{content:"";position:absolute;width:25%;aspect-ratio:1;border-radius:100%;background:#245d45;z-index:1;pointer-events:none}
+.square.target:has(.piece)::after{width:83%;background:none;border:3px solid #245d45}
+.piece{display:grid;place-items:center;width:78%;aspect-ratio:1;background:#f5dbac;clip-path:polygon(29% 0,71% 0,100% 29%,100% 71%,71% 100%,29% 100%,0 71%,0 29%);font-size:clamp(15px,4vw,32px);font-weight:800;box-shadow:inset 0 0 0 3px #a87642;line-height:1}
+.cho{color:#165344}.han{color:#922e2e}
+aside{padding:16px;background:#202a26;border:1px solid #38443f;border-radius:12px}label{display:grid;gap:6px}
+button,select{font:inherit;color:inherit}button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #d8f3ac;outline-offset:-3px}
+.control,select{border:1px solid #56685e;border-radius:8px;padding:9px;background:#293630;cursor:pointer;min-height:43px}
+.control:disabled{opacity:.48;cursor:default}.wide{width:100%;margin-top:10px}.primary{background:#bde2c5;color:#14241b;font-weight:750}
+.controls{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+#status{min-height:2.7em;margin:15px 0 8px;font-weight:750}#totals,#captured,details{color:#d4ded6;margin:12px 0}
+#review{margin-top:14px}#review input{width:100%}details p{font-size:.9rem;line-height:1.55}summary{cursor:pointer}
+@media(max-width:730px){.layout{grid-template-columns:1fr;gap:13px}.piece{font-size:clamp(15px,5.1vw,31px)}}
+</style>
+</head>
+<body><main>
+<header><h1>장기 연습실</h1><a href="/">바둑 연습실</a></header>
+<div class="layout">
+<div class="board"><canvas id="lines" width="900" height="1000" aria-hidden="true"></canvas><div class="squares" id="squares" aria-label="9×10 장기판"></div></div>
+<aside>
+<label>컴퓨터 난이도<select id="level"></select></label>
+<button class="control primary wide" id="start">새 대국</button>
+<p id="status" role="status"></p>
+<div class="controls">
+<button class="control" id="pass">한 수 쉼</button><button class="control" id="undo">무르기</button>
+<button class="control" id="score">점수 판정</button><button class="control" id="review-toggle">복기</button>
+</div>
+<p id="totals"></p><p id="captured"></p>
+<section id="review" aria-label="복기" hidden>
+<p id="review-label"></p><input id="review-slider" aria-label="복기할 수" type="range" min="0">
+<div class="controls"><button class="control" id="previous">이전 수</button><button class="control" id="next">다음 수</button></div>
+</section>
+<details><summary>연습 대국 규칙</summary>
+<p>초가 먼저 둡니다. 기물을 누르면 갈 수 있는 교차점이 표시됩니다. 장군을 피할 수 없으면 외통패입니다.</p>
+<p>양쪽이 연속으로 쉬거나 같은 배치와 차례가 세 번 나오거나, 빅장 상태가 다음 수에도 유지되면 기물 점수로 판정합니다. 점수 판정 버튼으로 직접 끝낼 수도 있습니다. 차 13, 포 7, 마 5, 상·사 3, 졸·병 2점이며 한에는 덤 1.5점이 있습니다.</p>
+<p>초와 한의 포진은 고정입니다. 난이도 숫자는 게임 내 연습용 단계입니다.</p>
+</details>
+</aside>
+</div></main>
+<script>
+'use strict';
+const COLS = 9, ROWS = 10, HUMAN = 1, CPU = -1, HAN_BONUS = 1.5;
+const KING = 1, GUARD = 2, ROOK = 3, CANNON = 4, HORSE = 5, ELEPHANT = 6, PAWN = 7;
+const VALUE = [0, 0, 3, 13, 7, 5, 3, 2];
+const CHO_NAMES = ['', '楚', '士', '車', '包', '馬', '象', '卒'];
+const HAN_NAMES = ['', '漢', '士', '車', '包', '馬', '象', '兵'];
+const NAMES = ['', '궁', '사', '차', '포', '마', '상', '졸'];
+const ORTHOGONAL = [[0,1],[0,-1],[1,0],[-1,0]];
+const DIAGONAL = [[1,1],[1,-1],[-1,1],[-1,-1]];
+const PALACES = [0,7];
+const byId = id => document.getElementById(id);
+const index = (x,y) => y * COLS + x;
+const inside = (x,y) => x >= 0 && x < COLS && y >= 0 && y < ROWS;
+const sideName = side => side === HUMAN ? '초' : '한';
+const pieceName = piece => piece === CPU * PAWN ? '병' : NAMES[Math.abs(piece)];
+
+function startingBoard() {
+  const board = new Int8Array(COLS * ROWS);
+  const back = [ROOK,HORSE,ELEPHANT,GUARD,0,GUARD,ELEPHANT,HORSE,ROOK];
+  for (const side of [HUMAN, CPU]) {
+    const row = offset => side === HUMAN ? 9 - offset : offset;
+    back.forEach((piece,x) => board[index(x,row(0))] = side * piece);
+    board[index(4,row(1))] = side * KING;
+    for (const x of [1,7]) board[index(x,row(2))] = side * CANNON;
+    for (const x of [0,2,4,6,8]) board[index(x,row(3))] = side * PAWN;
+  }
+  return board;
+}
+
+function palaceAt(x,y) {
+  if (x < 3 || x > 5) return null;
+  return PALACES.find(start => y >= start && y <= start + 2) ?? null;
+}
+
+function onDiagonal(x,y,top) {
+  return top !== null && Math.abs(x - 4) === Math.abs(y - top - 1);
+}
+
+function pieceMoves(board, from) {
+  const piece = board[from];
+  const side = Math.sign(piece), kind = Math.abs(piece);
+  const x = from % COLS, y = Math.floor(from / COLS);
+  const top = palaceAt(x,y);
+  const moves = [];
+  function add(tx,ty) {
+    if (!inside(tx,ty)) return;
+    const to = index(tx,ty);
+    if (Math.sign(board[to]) !== side) moves.push(to);
+  }
+  if (kind === KING || kind === GUARD) {
+    const ownPalace = side === HUMAN ? 7 : 0;
+    for (const [dx,dy] of [...ORTHOGONAL,...DIAGONAL]) {
+      if (palaceAt(x+dx,y+dy) !== ownPalace) continue;
+      if (dx && dy && !(onDiagonal(x,y,top) && onDiagonal(x+dx,y+dy,top))) continue;
+      add(x+dx,y+dy);
+    }
+  } else if (kind === PAWN) {
+    add(x-1,y);
+    add(x+1,y);
+    add(x,y-side);
+    if (top === (side === HUMAN ? 0 : 7) && onDiagonal(x,y,top)) {
+      for (const dx of [-1,1]) {
+        if (palaceAt(x+dx,y-side) === top && onDiagonal(x+dx,y-side,top)) add(x+dx,y-side);
+      }
+    }
+  } else if (kind === HORSE || kind === ELEPHANT) {
+    for (const [dx,dy] of ORTHOGONAL) {
+      const ax = x+dx, ay = y+dy;
+      if (!inside(ax,ay) || board[index(ax,ay)]) continue;
+      for (const sign of [-1,1]) {
+        const ex = dy*sign, ey = dx*sign;
+        if (kind === HORSE) add(ax+dx+ex,ay+dy+ey);
+        else {
+          const bx = ax+dx+ex, by = ay+dy+ey;
+          const tx = bx+dx+ex, ty = by+dy+ey;
+          if (inside(tx,ty) && !board[index(bx,by)]) add(tx,ty);
+        }
+      }
+    }
+  } else if (kind === ROOK || kind === CANNON) {
+    const directions = onDiagonal(x,y,top) ? [...ORTHOGONAL,...DIAGONAL] : ORTHOGONAL;
+    for (const [dx,dy] of directions) {
+      let screen = false;
+      for (let tx=x+dx,ty=y+dy; inside(tx,ty); tx+=dx,ty+=dy) {
+        if (dx && dy && palaceAt(tx,ty) !== top) break;
+        const target = board[index(tx,ty)];
+        if (kind === ROOK) {
+          add(tx,ty);
+          if (target) break;
+        } else if (!screen) {
+          if (Math.abs(target) === CANNON) break;
+          if (target) screen = true;
+        } else {
+          if (Math.abs(target) !== CANNON) add(tx,ty);
+          if (target) break;
+        }
+      }
+    }
+  }
+  return moves;
+}
+
+function inCheck(board,side) {
+  const king = board.indexOf(side*KING);
+  if (king < 0) return true;
+  return board.some((piece,from) => Math.sign(piece) === -side && pieceMoves(board,from).includes(king));
+}
+
+function facing(board) {
+  const a = board.indexOf(KING), b = board.indexOf(-KING);
+  if (a < 0 || b < 0 || a % COLS !== b % COLS) return false;
+  for (let at = b+COLS; at < a; at+=COLS) if (board[at]) return false;
+  return true;
+}
+
+function legalMoves(board,side,onlyFrom = null) {
+  const legal = [];
+  for (let from = 0; from < board.length; from++) {
+    if ((onlyFrom !== null && from !== onlyFrom) || Math.sign(board[from]) !== side) continue;
+    for (const to of pieceMoves(board,from)) {
+      const after = board.slice();
+      after[to] = after[from];
+      after[from] = 0;
+      if (!inCheck(after,side)) legal.push({from,to,after,captured:board[to],piece:board[from]});
+    }
+  }
+  return legal;
+}
+
+function material(board,side) {
+  return board.reduce((sum,piece) => sum + (Math.sign(piece) === side ? VALUE[Math.abs(piece)] : 0),0);
+}
+
+function evaluate(board) {
+  const choKing = board.indexOf(KING), hanKing = board.indexOf(-KING);
+  if (choKing < 0 || hanKing < 0) return choKing < 0 ? 1000 : -1000;
+  let score = 0;
+  board.forEach((piece,point) => {
+    if (!piece) return;
+    const side = Math.sign(piece), kind = Math.abs(piece);
+    const x = point % COLS, y = Math.floor(point / COLS);
+    const progress = side === HUMAN ? 9-y : y;
+    const position = kind === PAWN ? progress*0.16
+      : [HORSE,ELEPHANT,CANNON,ROOK].includes(kind) ? (4-Math.abs(x-4))*0.1+progress*0.06 : 0;
+    score -= side*(VALUE[kind]+position);
+  });
+  return score;
+}
+
+function choose(board,rank) {
+  const strength = (18-rank)/17;
+  const moves = legalMoves(board,CPU).map(move => ({
+    move, value:evaluate(move.after), noise:Math.random()*(0.12+5*(1-strength)**2)
+  })).sort((a,b) => b.value+b.noise-a.value-a.noise);
+  if (!moves.length) return null;
+  const shortlist = moves.slice(0,3+Math.round(strength*9));
+  for (const candidate of shortlist) {
+    const replies = legalMoves(candidate.move.after,HUMAN);
+    if (!replies.length && inCheck(candidate.move.after,HUMAN)) return candidate.move;
+    const worst = replies.reduce((value,reply) => Math.min(value,evaluate(reply.after)),candidate.value);
+    candidate.value += (worst-candidate.value)*(0.18+strength*0.82);
+  }
+  shortlist.sort((a,b) => b.value+b.noise-a.value-a.noise);
+  const best = shortlist[0].move;
+  // In a material ending, accept a straight score decision when ahead.
+  if (!inCheck(board,CPU) && material(board,CPU)+HAN_BONUS > material(board,HUMAN)
+      && (passes === 1 || facing(board))) return null;
+  return best;
+}
+
+const squares = [];
+const grid = byId('squares');
+for (let i=0;i<COLS*ROWS;i++) {
+  const button = document.createElement('button');
+  button.className = 'square';
+  button.addEventListener('click',() => selectSquare(i));
+  button.addEventListener('keydown',event => {
+    const movement = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
+    if (!movement) return;
+    event.preventDefault();
+    const x=i%COLS+movement[0], y=Math.floor(i/COLS)+movement[1];
+    if (inside(x,y)) squares[index(x,y)].focus();
+  });
+  squares.push(button);
+  grid.append(button);
+}
+for (let rank=18;rank>=1;rank--) byId('level').add(new Option(rank+'급',rank));
+const lines = byId('lines').getContext('2d');
+lines.strokeStyle = '#684321';
+lines.lineWidth = 2.5;
+lines.beginPath();
+function line(x,y,tx,ty) {
+  lines.moveTo(50+x*100,50+y*100);
+  lines.lineTo(50+tx*100,50+ty*100);
+}
+for (let x=0;x<COLS;x++) line(x,0,x,9);
+for (let y=0;y<ROWS;y++) line(0,y,8,y);
+for (const top of PALACES) {
+  line(3,top,5,top+2);
+  line(5,top,3,top+2);
+}
+lines.stroke();
+
+let board, turn, rank, passes, history, result, selection, targets, review, timer;
+function frame(move=null) {
+  return {board,turn,passes,move};
+}
+
+function reset() {
+  clearTimeout(timer);
+  board = startingBoard();
+  turn = HUMAN;
+  rank = Number(byId('level').value);
+  passes = 0;
+  history = [frame()];
+  result = null;
+  review = null;
+  clearSelection();
+  render();
+}
+
+function clearSelection() {
+  selection = null;
+  targets = [];
+}
+
+function playable() {
+  return !result && review === null && turn === HUMAN;
+}
+
+function selectSquare(point) {
+  if (!playable()) return;
+  const move = targets.find(candidate => candidate.to === point);
+  if (move) {
+    applyMove(move);
+    return;
+  }
+  if (selection === point || board[point] <= 0) clearSelection();
+  else {
+    selection = point;
+    targets = legalMoves(board,HUMAN,point);
+  }
+  render();
+}
+
+function finishByScore(reason) {
+  const cho = material(board,HUMAN);
+  const han = material(board,CPU)+HAN_BONUS;
+  result = sideName(cho > han ? HUMAN : CPU)+' '+Math.abs(cho-han)+'점 승 · '+reason;
+}
+
+function applyMove(move) {
+  const mover = turn;
+  const wasFacing = facing(board);
+  if (move) board = move.after;
+  passes = move ? 0 : passes+1;
+  turn = -turn;
+  clearSelection();
+  history.push(frame(move ? {from:move.from,to:move.to,piece:move.piece,captured:move.captured} : {pass:true}));
+  if (board.indexOf(turn*KING) < 0 || (inCheck(board,turn) && !legalMoves(board,turn).length)) {
+    result = sideName(mover)+' 승 · 외통';
+  } else if (passes >= 2) finishByScore('연속 한 수 쉼');
+  else if (wasFacing && facing(board)) finishByScore('빅장');
+  else {
+    const key = board.join(',');
+    if (history.filter(entry => entry.turn === turn && entry.board.join(',') === key).length >= 3) {
+      finishByScore('같은 국면 3회');
+    }
+  }
+  render();
+  if (!result && turn === CPU) timer = setTimeout(() => applyMove(choose(board,rank)),150);
+}
+
+function undo() {
+  clearTimeout(timer);
+  do history.pop();
+  while (history.length>1 && history.at(-1).turn!==HUMAN);
+  ({board,turn,passes}=history.at(-1));
+  result = null;
+  clearSelection();
+  render();
+}
+
+function showReview(at) {
+  review = at;
+  clearSelection();
+  render();
+}
+
+function render() {
+  const reviewing = review !== null;
+  const current = history[review ?? history.length-1];
+  const allowed = playable();
+  const checked = inCheck(board,turn);
+  for (let i=0;i<squares.length;i++) {
+    const piece = current.board[i];
+    const tile = squares[i];
+    const label = (i%COLS+1)+'열 '+(Math.floor(i/COLS)+1)+'행';
+    tile.setAttribute('aria-label',label+(piece ? ' '+sideName(Math.sign(piece))+' '+pieceName(piece) : ' 빈자리'));
+    tile.classList.toggle('last',current.move?.from===i || current.move?.to===i);
+    tile.classList.toggle('selected',selection===i);
+    tile.classList.toggle('target',targets.some(move => move.to===i));
+    tile.replaceChildren();
+    if (!piece) continue;
+    const mark = document.createElement('span');
+    mark.className = 'piece '+(piece>0 ? 'cho' : 'han');
+    mark.textContent = (piece>0 ? CHO_NAMES : HAN_NAMES)[Math.abs(piece)];
+    tile.append(mark);
+  }
+  byId('pass').disabled = !allowed || checked;
+  byId('undo').disabled = reviewing || history.length<2;
+  byId('score').disabled = !allowed || history.length<2;
+  byId('review-toggle').disabled = !reviewing && ((!result && turn===CPU) || history.length<2);
+  byId('review-toggle').textContent = reviewing ? '대국 화면' : '복기';
+  byId('review').hidden = !reviewing;
+  byId('status').textContent = reviewing ? '복기 중'
+    : result ?? (turn===CPU ? '컴퓨터가 생각 중입니다…' : checked ? '장군 · 초 차례' : facing(board) ? '빅장 · 초 차례' : '초 차례 · 컴퓨터 '+rank+'급');
+  byId('totals').textContent = '기물 점수 · 초 '+material(current.board,HUMAN)+' / 한 '+(material(current.board,CPU)+HAN_BONUS);
+  const taken = history.slice(1,(review ?? history.length-1)+1).map(entry=>entry.move.captured).filter(Boolean);
+  byId('captured').textContent = '초가 잡은 기물 '+taken.filter(piece=>piece<0).length+' · 한이 잡은 기물 '+taken.filter(piece=>piece>0).length;
+  if (reviewing) {
+    const move = current.move;
+    byId('review-label').textContent = review+' / '+(history.length-1)+'수'
+      +(move ? ' · '+sideName(-current.turn)+' '+(move.pass ? '한 수 쉼' : pieceName(move.piece)+(move.captured ? '로 '+pieceName(move.captured)+' 잡음' : ' 이동')) : ' · 시작');
+    byId('review-slider').max = history.length-1;
+    byId('review-slider').value = review;
+    byId('previous').disabled = review===0;
+    byId('next').disabled = review===history.length-1;
+  }
+}
+
+byId('start').addEventListener('click',reset);
+byId('pass').addEventListener('click',() => {if (playable() && !inCheck(board,HUMAN)) applyMove(null)});
+byId('undo').addEventListener('click',undo);
+byId('score').addEventListener('click',() => {
+  if (playable() && history.length>1 && confirm('현재 기물 점수로 대국을 끝낼까요?')) {
+    clearSelection();
+    finishByScore('기물 점수');
+    render();
+  }
+});
+byId('review-toggle').addEventListener('click',() => showReview(review===null ? history.length-1 : null));
+byId('review-slider').addEventListener('input',event => showReview(Number(event.target.value)));
+byId('previous').addEventListener('click',() => showReview(review-1));
+byId('next').addEventListener('click',() => showReview(review+1));
+reset();
+</script>
+</body></html>
