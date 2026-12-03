@@ -5,6 +5,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import urllib.error
 import urllib.request
 import zipfile
 from http.server import BaseHTTPRequestHandler
@@ -112,9 +113,12 @@ class handler(BaseHTTPRequestHandler):
             query = request_query(json.loads(self.rfile.read(length)))
         except (KeyError, TypeError, ValueError):
             return self.respond(400, {"error": "Invalid game record"})
+        stage = "assets"
         try:
+            engine_command = command()
+            stage = "engine"
             run = subprocess.run(
-                command(), input=json.dumps(query) + "\n",
+                engine_command, input=json.dumps(query) + "\n",
                 text=True, capture_output=True, cwd=CACHE, timeout=30, check=True,
             )
             result = next(
@@ -130,6 +134,14 @@ class handler(BaseHTTPRequestHandler):
             })
         except subprocess.CalledProcessError as error:
             logging.error("KataGo process error: %s", (error.stderr or "")[-3000:])
+            detail = f"engine-exit-{error.returncode}"
+            if "GLIBC" in (error.stderr or ""):
+                detail = "engine-glibc"
+            elif "GLIBCXX" in (error.stderr or ""):
+                detail = "engine-libstdcxx"
+            return self.respond(502, {"error": "KataGo did not return a move", "stage": detail})
+        except urllib.error.HTTPError as error:
+            return self.respond(502, {"error": "KataGo assets unavailable", "stage": f"download-http-{error.code}"})
         except (OSError, ValueError, RuntimeError, StopIteration, subprocess.TimeoutExpired):
             logging.exception("KataGo move failed")
-        self.respond(502, {"error": "KataGo did not return a move"})
+        self.respond(502, {"error": "KataGo did not return a move", "stage": stage})
