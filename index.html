@@ -7,7 +7,7 @@
 <style>
 :root{color-scheme:dark;font-family:system-ui,sans-serif;background:#131918;color:#f3efe5}
 *{box-sizing:border-box}body{margin:0}main{max-width:1120px;margin:auto;padding:clamp(14px,4vw,48px)}
-header{border-bottom:1px solid #38443f;margin-bottom:24px;padding-bottom:16px}h1{font-size:clamp(28px,5vw,46px);margin:0}header p{margin:6px 0 0;color:#bac9bf}
+header{border-bottom:1px solid #38443f;margin-bottom:24px;padding-bottom:16px}h1{font-size:clamp(28px,5vw,46px);margin:0}header p{margin:6px 0 0;color:#bac9bf}header a{color:#bde2c5}
 .layout{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:24px;align-items:start}
 canvas{width:100%;height:auto;display:block;border-radius:14px;background:#dca85e;box-shadow:0 12px 38px #0005;touch-action:manipulation}
 #review{margin-top:16px;border-top:1px solid #435349;padding-top:14px}#review p{margin:8px 0}#review button,#review input{width:100%}#review .actions{margin-top:8px}#analysis-result{line-height:1.55}#scoring{margin-top:16px;border-top:1px solid #435349;padding-top:14px}
@@ -23,7 +23,7 @@ label{display:grid;gap:6px}button,select{font:inherit;border:1px solid #56685e;b
 </head>
 <body>
 <main>
-<header><h1>바둑 연습실</h1><p>KataGo 상대와 급수별 대국 · 흑돌로 먼저 두세요</p></header>
+<header><h1>바둑 연습실</h1><p>KataGo 상대와 급수별 대국 · 흑돌로 먼저 두세요</p><p><a href="/janggi.html">장기 연습실</a></p></header>
 <div class="layout">
 <canvas id="board" width="900" height="900" tabindex="0" aria-label="바둑판. 방향키로 교차점을 선택하고 Enter로 착수합니다." aria-describedby="status"></canvas>
 <aside aria-label="대국 설정">
