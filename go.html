@@ -25,7 +25,7 @@ label{display:grid;gap:6px}button,select{font:inherit;border:1px solid #56685e;b
 <main>
 <header><h1>바둑 연습실</h1><p>KataGo 상대와 급수별 대국</p><p><a href="/">게임 선택</a> · <a href="/janggi.html">장기 연습실</a> · <a href="/omok.html">오목 연습실</a></p></header>
 <div class="layout">
-<canvas id="board" width="900" height="900" tabindex="0" aria-label="바둑판. 방향키로 교차점을 선택하고 Enter로 착수합니다." aria-describedby="status"></canvas>
+<canvas id="board" width="900" height="900" tabindex="0" aria-label="바둑판. 같은 교차점을 두 번 눌러 착수합니다. 방향키로 교차점을 선택하고 Enter로 착수합니다." aria-describedby="status"></canvas>
 <aside aria-label="대국 설정">
 <div class="settings">
 <label>바둑판<select id="size"><option value="13">13 × 13</option><option value="19">19 × 19</option></select></label>
@@ -56,7 +56,7 @@ label{display:grid;gap:6px}button,select{font:inherit;border:1px solid #56685e;b
 <button id="analyze" style="margin-top:8px">KataGo 분석</button>
 <div id="analysis-result" role="status"></div>
 </section>
-<details><summary>대국 규칙과 계가</summary><p>돌은 선이 교차하는 곳에 놓습니다. 상하좌우로 이어진 돌의 빈 이웃이 모두 막히면 잡힙니다. 자살수와 같은 판에서 같은 차례가 반복되는 착수는 금지됩니다.</p><p>연속 두 번 패스하거나 계가하기를 누르면 계가 화면이 열립니다. 죽은 돌을 표시한 뒤, 살아 있는 돌과 한 색만 둘러싼 빈 점을 합산합니다. 백 덤은 7.5집입니다.</p><p>18급이 가장 쉽고 1급이 가장 어렵습니다. 급수는 KataGo 사람 모방 모델의 연습용 기준입니다.</p></details>
+<details><summary>대국 규칙과 계가</summary><p>교차점을 한 번 눌러 자리를 확인하고, 같은 곳을 한 번 더 눌러 착수합니다. 상하좌우로 이어진 돌의 빈 이웃이 모두 막히면 잡힙니다. 자살수와 같은 판에서 같은 차례가 반복되는 착수는 금지됩니다.</p><p>연속 두 번 패스하거나 계가하기를 누르면 계가 화면이 열립니다. 죽은 돌을 표시한 뒤, 살아 있는 돌과 한 색만 둘러싼 빈 점을 합산합니다. 백 덤은 7.5집입니다.</p><p>18급이 가장 쉽고 1급이 가장 어렵습니다. 급수는 KataGo 사람 모방 모델의 연습용 기준입니다.</p></details>
 </aside>
 </div>
 </main>
@@ -167,7 +167,10 @@ const deadStones = new Set();
 let player, opponent, size, level, neighbors, board, turn, passes, captures, last, history, seen, cursor, keyboard;
 const margin = 47, span = canvas.width - 2 * margin;
 
+let pendingPoint = null;
+
 function reset() {
+  pendingPoint = null;
   clearScore();
   reviewIndex = null;
   clearAnalysis();
@@ -207,6 +210,7 @@ function record(move, point) {
 }
 
 function undo() {
+  pendingPoint = null;
   clearScore();
   computerRequest?.abort();
   computerRequest = undefined;
@@ -221,6 +225,7 @@ function undo() {
 }
 
 function humanMove(point) {
+  pendingPoint = null;
   if (reviewIndex !== null || counting || turn !== player || passes >= 2) return;
   const move = point === null ? null : play(board, point, player, neighbors, seen);
   if (move?.error) {
@@ -361,7 +366,7 @@ function draw(score) {
         ctx.fill();
       }
     }
-    if (reviewIndex === null && keyboard && i === cursor) {
+    if (reviewIndex === null && i === (pendingPoint ?? (keyboard ? cursor : null))) {
       ctx.strokeStyle = '#005a43';
       ctx.lineWidth = 4;
       ctx.strokeRect(x - step * 0.43, y - step * 0.43, step * 0.86, step * 0.86);
@@ -426,6 +431,7 @@ function clearAnalysis() {
 }
 
 function showReview(index) {
+  pendingPoint = null;
   reviewIndex = index;
   clearAnalysis();
   render();
@@ -476,10 +482,21 @@ canvas.addEventListener('click', event => {
   const column = Math.round(((event.clientX - box.left) / box.width * canvas.width - margin) / span * (size - 1));
   const row = Math.round(((event.clientY - box.top) / box.height * canvas.height - margin) / span * (size - 1));
   keyboard = false;
-  if (row >= 0 && row < size && column >= 0 && column < size) {
-    cursor = row * size + column;
-    if (counting && reviewIndex === null) toggleDead(cursor);
-    else humanMove(cursor);
+  if (row < 0 || row >= size || column < 0 || column >= size) {
+    pendingPoint = null;
+    render();
+    return;
+  }
+  cursor = row * size + column;
+  if (counting && reviewIndex === null) {
+    toggleDead(cursor);
+    return;
+  }
+  if (reviewIndex !== null || counting || turn !== player || passes >= 2) return;
+  if (board[cursor] || pendingPoint === cursor) humanMove(cursor);
+  else {
+    pendingPoint = cursor;
+    render(coordinate(cursor) + ' 선택 · 같은 자리를 다시 누르면 착수합니다.');
   }
 });
 canvas.addEventListener('keydown', event => {
@@ -494,10 +511,12 @@ canvas.addEventListener('keydown', event => {
     const clamp = value => Math.max(0, Math.min(size - 1, value));
     cursor = clamp(Math.floor(cursor / size) + dy) * size + clamp(cursor % size + dx);
     keyboard = true;
-    draw(counting && reviewIndex === null ? currentScore() : null);
+    pendingPoint = null;
+    render();
   }
 });
 byId('score-start').addEventListener('click', () => {
+  pendingPoint = null;
   counting = true;
   render();
 });
