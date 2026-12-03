@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import os
 import re
 import subprocess
 import tempfile
@@ -127,6 +128,7 @@ class handler(BaseHTTPRequestHandler):
             run = subprocess.run(
                 engine_command, input=json.dumps(query) + "\n",
                 text=True, capture_output=True, cwd=CACHE, timeout=30, check=True,
+                env={**os.environ, "APPIMAGE_EXTRACT_AND_RUN": "1", "TMPDIR": str(CACHE)},
             )
             result = next(
                 item for item in map(json.loads, run.stdout.splitlines()) if "humanPolicy" in item
@@ -146,6 +148,9 @@ class handler(BaseHTTPRequestHandler):
                 detail = "engine-glibc"
             elif "GLIBCXX" in (error.stderr or ""):
                 detail = "engine-libstdcxx"
+            elif "shared libraries" in (error.stderr or ""):
+                missing = re.search(r"\b(lib[a-zA-Z0-9_.+-]+\.so(?:\.[0-9]+)*)", error.stderr)
+                detail = "engine-missing-" + (missing.group(1) if missing else "library")
             return self.respond(502, {"error": "KataGo did not return a move", "stage": detail})
         except urllib.error.HTTPError as error:
             return self.respond(502, {"error": "KataGo assets unavailable", "stage": f"download-{error.asset}-http-{error.code}"})
