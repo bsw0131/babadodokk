@@ -10,7 +10,11 @@
 header{border-bottom:1px solid #38443f;margin-bottom:24px;padding-bottom:16px}h1{font-size:clamp(28px,5vw,46px);margin:0}header p{margin:6px 0 0;color:#bac9bf}
 .layout{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:24px;align-items:start}
 canvas{width:100%;height:auto;display:block;border-radius:14px;background:#dca85e;box-shadow:0 12px 38px #0005;touch-action:manipulation}
-#review{margin-top:16px;border-top:1px solid #435349;padding-top:14px}#review p{margin:8px 0}#review button,#review input{width:100%}#review .actions{margin-top:8px}#analysis-result{line-height:1.55}aside{background:#202a26;border:1px solid #38443f;border-radius:14px;padding:18px}.settings,.actions,.captures{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#review{margin-top:16px;border-top:1px solid #435349;padding-top:14px}#review p{margin:8px 0}#review button,#review input{width:100%}#review .actions{margin-top:8px}#analysis-result{line-height:1.55}#scoring{margin-top:16px;border-top:1px solid #435349;padding-top:14px}
+#scoring h2{font-size:1.1rem;margin:0 0 8px}#scoring p{margin:8px 0;line-height:1.5}
+#score-totals{margin:10px 0}#score-totals div{display:flex;justify-content:space-between;gap:8px;padding:5px 0}
+#score-totals dd{margin:0;text-align:right}#score-start,#score-confirm{width:100%;margin-top:10px}
+aside{background:#202a26;border:1px solid #38443f;border-radius:14px;padding:18px}.settings,.actions,.captures{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 label{display:grid;gap:6px}button,select{font:inherit;border:1px solid #56685e;border-radius:8px;padding:10px;background:#293630;color:inherit}button{cursor:pointer}button:disabled{opacity:.45;cursor:default}button:focus-visible,select:focus-visible,canvas:focus-visible{outline:3px solid #a4d3b4;outline-offset:3px}
 #start{width:100%;margin-top:12px;background:#bde2c5;color:#14241b;font-weight:750}hr{border:0;border-top:1px solid #435349;margin:18px 0}
 #status{font-weight:750;min-height:3em;margin:0 0 12px}.captures,details{margin-top:16px;color:#cfdbd1}summary{cursor:pointer}details p{font-size:.9rem;line-height:1.6}
@@ -31,7 +35,18 @@ label{display:grid;gap:6px}button,select{font:inherit;border:1px solid #56685e;b
 <hr>
 <p id="status" role="status"></p>
 <div class="actions"><button id="pass">패스</button><button id="undo">무르기</button></div>
+<button id="score-start">계가하기</button>
 <div class="captures"><span id="black"></span><span id="white"></span></div>
+<section id="scoring" aria-labelledby="score-heading" hidden>
+<h2 id="score-heading">계가</h2>
+<p id="score-help">죽은 돌을 누르면 연결된 돌이 함께 제외됩니다. 다시 누르면 되돌립니다.</p>
+<dl id="score-totals" aria-live="polite">
+<div><dt>흑</dt><dd id="score-black"></dd></div>
+<div><dt>백</dt><dd id="score-white"></dd></div>
+</dl>
+<button id="score-confirm">승패 확정</button>
+<button id="score-resume" style="width:100%;margin-top:8px">대국 계속</button>
+</section>
 <button id="review-toggle" style="width:100%;margin-top:16px">복기</button>
 <section id="review" aria-label="대국 복기" hidden>
 <p id="review-position" role="status"></p>
@@ -40,7 +55,7 @@ label{display:grid;gap:6px}button,select{font:inherit;border:1px solid #56685e;b
 <button id="analyze" style="margin-top:8px">KataGo 분석</button>
 <div id="analysis-result" role="status"></div>
 </section>
-<details><summary>대국 규칙과 계가</summary><p>돌은 선이 교차하는 곳에 놓습니다. 상하좌우로 이어진 돌의 빈 이웃이 모두 막히면 잡힙니다. 자살수와 같은 판에서 같은 차례가 반복되는 착수는 금지됩니다.</p><p>연속 두 번 패스하면 판 위의 돌과 한 색만 둘러싼 빈 점을 합산합니다. 백 덤은 7.5집입니다. 죽은 돌은 자동으로 제거하지 않으므로 확실히 잡은 뒤 패스하세요.</p><p>18급이 가장 쉽고 1급이 가장 어렵습니다. 급수는 KataGo 사람 모방 모델의 연습용 기준입니다.</p></details>
+<details><summary>대국 규칙과 계가</summary><p>돌은 선이 교차하는 곳에 놓습니다. 상하좌우로 이어진 돌의 빈 이웃이 모두 막히면 잡힙니다. 자살수와 같은 판에서 같은 차례가 반복되는 착수는 금지됩니다.</p><p>연속 두 번 패스하거나 계가하기를 누르면 계가 화면이 열립니다. 죽은 돌을 표시한 뒤, 살아 있는 돌과 한 색만 둘러싼 빈 점을 합산합니다. 백 덤은 7.5집입니다.</p><p>18급이 가장 쉽고 1급이 가장 어렵습니다. 급수는 KataGo 사람 모방 모델의 연습용 기준입니다.</p></details>
 </aside>
 </div>
 </main>
@@ -101,12 +116,14 @@ function play(board, point, color, neighbors, seen) {
   return {board: next, own, captured, key};
 }
 
-function areaScore(board, neighbors) {
-  const scores = [0, 0, KOMI];
+function countArea(board, neighbors) {
+  const stones = [0, 0, 0];
+  const territory = [0, 0, 0];
+  const owner = new Uint8Array(board.length);
   const visited = new Set();
   for (let i = 0; i < board.length; i++) {
     if (board[i]) {
-      scores[board[i]]++;
+      stones[board[i]]++;
       continue;
     }
     if (visited.has(i)) continue;
@@ -119,82 +136,24 @@ function areaScore(board, neighbors) {
         else region.add(next);
       }
     }
-    if (borders.size === 1) scores[borders.values().next().value] += region.size;
+    if (borders.size === 1) {
+      const color = borders.values().next().value;
+      territory[color] += region.size;
+      for (const point of region) owner[point] = color;
+    }
   }
-  return scores;
+  return {stones, territory, owner};
 }
 
-// Higher settings value tactical outcomes more consistently and look for immediate replies.
-function chooseMove(board, size, level, neighbors, seen, previousPass, random = Math.random) {
-  const strength = (18 - level) / 8;
-  const advanced = Math.max(0, (10 - level) / 9);
-  const randomness = level >= 10 ? 5.8 - 5.1 * strength : 0.7 - 0.58 * advanced;
-  const candidates = [];
-  const before = previousPass ? areaScore(board, neighbors) : null;
-  for (let point = 0; point < board.length; point++) {
-    const move = play(board, point, COMPUTER, neighbors, seen);
-    if (move.error) continue;
-    const adjacent = neighbors[point];
-    const contacts = adjacent.filter(i => board[i] === HUMAN).length;
-    const edge = Math.min(point % size, size - 1 - point % size, Math.floor(point / size), size - 1 - Math.floor(point / size));
-    const reach = Math.min(edge, 3);
-    let pressure = 0;
-    let rescue = 0;
-    const checked = new Set();
-    for (const next of adjacent) {
-      if (!board[next] || checked.has(next)) continue;
-      const old = group(board, next, neighbors);
-      for (const stone of old.stones) checked.add(stone);
-      if (board[next] === HUMAN && move.board[next] && old.liberties.size === 2) {
-        pressure += Math.min(5, old.stones.size);
-      }
-      if (board[next] === COMPUTER && old.liberties.size === 1 && move.own.liberties.size > 1) {
-        rescue += old.stones.size;
-      }
-    }
-    let score = 0.45 * reach + 0.22 * Math.min(move.own.liberties.size, 5) + 0.25 * contacts;
-    score += (0.8 + 2.8 * strength) * move.captured + strength * (0.9 * pressure + 2.7 * rescue);
-    if (move.own.liberties.size === 1) {
-      score -= (0.6 + 2.9 * strength) * Math.min(12, move.own.stones.size);
-    }
-    if (before) {
-      const after = areaScore(move.board, neighbors);
-      const gain = (after[COMPUTER] - after[HUMAN]) - (before[COMPUTER] - before[HUMAN]);
-      if (gain <= 0 || (move.own.liberties.size === 1 && !move.captured)) continue;
-      score += Math.min(6, gain);
-    }
-    if (advanced > 0 && !move.captured && adjacent.every(i => board[i] === COMPUTER)) {
-      // Filling a fully surrounded point is usually wasteful and can cost a group its eye.
-      score -= 12 * advanced;
-    }
-    score += random() * randomness;
-    candidates.push({point, move, score});
-  }
-  candidates.sort((a, b) => b.score - a.score);
-  if (!candidates.length) return null;
-  if (strength >= 0.5) {
-    const shortlist = candidates.slice(0, 4 + Math.round(strength * 8));
-    for (const candidate of shortlist) {
-      const move = candidate.move;
-      const threats = new Set();
-      const checked = new Set();
-      for (let i = 0; i < board.length; i++) {
-        if (move.board[i] !== COMPUTER || checked.has(i)) continue;
-        const stones = group(move.board, i, neighbors);
-        for (const stone of stones.stones) checked.add(stone);
-        if (stones.liberties.size === 1) threats.add(stones.liberties.values().next().value);
-      }
-      let worst = 0;
-      for (const reply of threats) {
-        const result = play(move.board, reply, HUMAN, neighbors, seen);
-        if (!result.error) worst = Math.max(worst, result.captured);
-      }
-      candidate.score -= strength * 1.7 * worst;
-    }
-    shortlist.sort((a, b) => b.score - a.score);
-    return shortlist[0];
-  }
-  return candidates[0];
+function currentScore() {
+  const remaining = board.slice();
+  for (const point of deadStones) remaining[point] = 0;
+  const {stones, territory, owner} = countArea(remaining, neighbors);
+  return {
+    stones, territory, owner,
+    black: stones[HUMAN] + territory[HUMAN],
+    white: stones[COMPUTER] + territory[COMPUTER] + KOMI
+  };
 }
 
 const byId = id => document.getElementById(id);
@@ -202,10 +161,13 @@ const canvas = byId('board'), ctx = canvas.getContext('2d');
 const sizeInput = byId('size'), levelInput = byId('level');
 for (let level = 18; level >= 1; level--) levelInput.add(new Option(level + '급', level));
 let reviewIndex = null, analysisRequest, computerRequest;
+let counting = false, finalized = false;
+const deadStones = new Set();
 let size, level, neighbors, board, turn, passes, captures, last, history, seen, cursor, keyboard;
 const margin = 47, span = canvas.width - 2 * margin;
 
 function reset() {
+  clearScore();
   reviewIndex = null;
   clearAnalysis();
   computerRequest?.abort();
@@ -240,6 +202,7 @@ function record(move, point) {
 }
 
 function undo() {
+  clearScore();
   computerRequest?.abort();
   computerRequest = undefined;
   do {
@@ -253,13 +216,14 @@ function undo() {
 }
 
 async function humanMove(point) {
-  if (reviewIndex !== null || turn !== HUMAN || passes >= 2) return;
+  if (reviewIndex !== null || counting || turn !== HUMAN || passes >= 2) return;
   const move = point === null ? null : play(board, point, HUMAN, neighbors, seen);
   if (move?.error) {
     render(ILLEGAL[move.error]);
     return;
   }
   record(move, point);
+  if (passes >= 2) counting = true;
   render();
   if (passes >= 2) return;
   const request = new AbortController();
@@ -292,6 +256,7 @@ async function humanMove(point) {
     const sample = Math.random() * total;
     const picked = candidates.find(candidate => sample < candidate.total);
     record(picked?.move ?? null, picked?.point ?? null);
+    if (passes >= 2) counting = true;
     render();
   } catch {
     if (computerRequest === request) {
@@ -303,7 +268,23 @@ async function humanMove(point) {
   }
 }
 
-function draw() {
+function clearScore() {
+  counting = false;
+  finalized = false;
+  deadStones.clear();
+}
+
+function toggleDead(point) {
+  if (finalized || !board[point]) return;
+  const remove = !deadStones.has(point);
+  for (const stone of group(board, point, neighbors).stones) {
+    if (remove) deadStones.add(stone);
+    else deadStones.delete(stone);
+  }
+  render();
+}
+
+function draw(score) {
   const frame = reviewIndex === null ? null : history[reviewIndex];
   const displayBoard = frame?.board ?? board;
   const displayLast = frame ? frame.last : last;
@@ -342,7 +323,13 @@ function draw() {
   }
   for (let i = 0; i < displayBoard.length; i++) {
     const x = margin + i % size * step, y = margin + Math.floor(i / size) * step;
+    if (score?.owner[i] && !displayBoard[i]) {
+      const marker = step * 0.22;
+      ctx.fillStyle = score.owner[i] === HUMAN ? '#262c2d' : '#fffae6';
+      ctx.fillRect(x - marker / 2, y - marker / 2, marker, marker);
+    }
     if (displayBoard[i]) {
+      if (score && deadStones.has(i)) ctx.globalAlpha = 0.27;
       const radius = step * 0.46;
       const stone = ctx.createRadialGradient(x - radius / 3, y - radius / 3, 1, x, y, radius);
       stone.addColorStop(0, displayBoard[i] === HUMAN ? '#586165' : '#fffdf2');
@@ -351,7 +338,8 @@ function draw() {
       ctx.beginPath();
       ctx.arc(x, y, radius, 0, 2 * Math.PI);
       ctx.fill();
-      if (i === displayLast) {
+      ctx.globalAlpha = 1;
+      if (i === displayLast && !(score && deadStones.has(i))) {
         ctx.fillStyle = displayBoard[i] === HUMAN ? '#f8db8e' : '#815329';
         ctx.beginPath();
         ctx.arc(x, y, step * 0.105, 0, 2 * Math.PI);
@@ -367,11 +355,15 @@ function draw() {
 }
 
 function render(message) {
-  draw();
   const reviewing = reviewIndex !== null;
+  const score = counting && !reviewing ? currentScore() : null;
+  draw(score);
+  byId('scoring').hidden = !score;
+  byId('score-start').hidden = !!score || reviewing;
+  byId('score-start').disabled = !history.length || turn !== HUMAN;
   const taken = (reviewing && history[reviewIndex]?.captures) || captures;
-  byId('pass').disabled = reviewing || turn !== HUMAN || passes >= 2;
-  byId('undo').disabled = reviewing || history.length === 0;
+  byId('pass').disabled = reviewing || counting || turn !== HUMAN || passes >= 2;
+  byId('undo').disabled = reviewing || counting || history.length === 0;
   byId('review-toggle').disabled = !reviewing && (!history.length || (turn !== HUMAN && passes < 2));
   byId('review-toggle').textContent = reviewing ? '대국 화면으로' : '복기';
   byId('review').hidden = !reviewing;
@@ -388,9 +380,18 @@ function render(message) {
     byId('review-next').disabled = reviewIndex === history.length;
     return;
   }
-  if (passes >= 2) {
-    const [, black, white] = areaScore(board, neighbors);
-    message = (black > white ? '흑' : '백') + ' ' + Math.abs(black - white) + '집 승 · 흑 ' + black + ' / 백 ' + white;
+  if (score) {
+    const {stones, territory, black, white} = score;
+    byId('score-black').textContent = stones[HUMAN] + '돌 + ' + territory[HUMAN] + '집 = ' + black;
+    byId('score-white').textContent = stones[COMPUTER] + '돌 + ' + territory[COMPUTER] + '집 + 덤 ' + KOMI + ' = ' + white;
+    byId('score-confirm').hidden = finalized;
+    byId('score-resume').hidden = finalized;
+    byId('score-help').hidden = finalized;
+    byId('score-heading').textContent = finalized
+      ? (black > white ? '흑' : '백') + ' ' + Math.abs(black - white) + '집 승'
+      : '계가';
+    byId('status').textContent = finalized ? '대국 종료' : '계가 중 · 죽은 돌을 확인하세요.';
+    return;
   }
   byId('status').textContent = message ?? (turn === HUMAN
     ? (passes ? '컴퓨터가 패스했습니다. 흑 차례입니다.' : '흑 차례 · 컴퓨터 ' + level + '급')
@@ -461,21 +462,38 @@ canvas.addEventListener('click', event => {
   keyboard = false;
   if (row >= 0 && row < size && column >= 0 && column < size) {
     cursor = row * size + column;
-    humanMove(cursor);
+    if (counting && reviewIndex === null) toggleDead(cursor);
+    else humanMove(cursor);
   }
 });
 canvas.addEventListener('keydown', event => {
   const movement = {ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0]};
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault();
-    humanMove(cursor);
+    if (counting && reviewIndex === null) toggleDead(cursor);
+    else humanMove(cursor);
   } else if (Object.hasOwn(movement, event.key)) {
     event.preventDefault();
     const [dx, dy] = movement[event.key];
     const clamp = value => Math.max(0, Math.min(size - 1, value));
     cursor = clamp(Math.floor(cursor / size) + dy) * size + clamp(cursor % size + dx);
     keyboard = true;
-    draw();
+    draw(counting && reviewIndex === null ? currentScore() : null);
+  }
+});
+byId('score-start').addEventListener('click', () => {
+  counting = true;
+  render();
+});
+byId('score-confirm').addEventListener('click', () => {
+  finalized = true;
+  render();
+});
+byId('score-resume').addEventListener('click', () => {
+  if (passes >= 2) undo();
+  else {
+    clearScore();
+    render();
   }
 });
 byId('pass').addEventListener('click', () => humanMove(null));
