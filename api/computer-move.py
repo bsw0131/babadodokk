@@ -5,6 +5,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -34,16 +35,22 @@ def download(name):
     if dest.is_file():
         return dest
     url, checksum = ASSETS[name]
+    if url.startswith("https://github.com/"):
+        url += f"?cache={int(time.time())}"
+    request = urllib.request.Request(url, headers={"User-Agent": "babadodokk-katago/1.0"})
     partial = dest.with_suffix(".part")
     digest = hashlib.sha256()
     try:
-        with urllib.request.urlopen(url, timeout=20) as source, partial.open("wb") as target:
+        with urllib.request.urlopen(request, timeout=20) as source, partial.open("wb") as target:
             for chunk in iter(lambda: source.read(1024 * 1024), b""):
                 digest.update(chunk)
                 target.write(chunk)
         if digest.hexdigest() != checksum:
             raise RuntimeError(f"Checksum mismatch: {name}")
         partial.replace(dest)
+    except urllib.error.HTTPError as error:
+        error.asset = name
+        raise
     finally:
         partial.unlink(missing_ok=True)
     return dest
@@ -141,7 +148,7 @@ class handler(BaseHTTPRequestHandler):
                 detail = "engine-libstdcxx"
             return self.respond(502, {"error": "KataGo did not return a move", "stage": detail})
         except urllib.error.HTTPError as error:
-            return self.respond(502, {"error": "KataGo assets unavailable", "stage": f"download-http-{error.code}"})
+            return self.respond(502, {"error": "KataGo assets unavailable", "stage": f"download-{error.asset}-http-{error.code}"})
         except (OSError, ValueError, RuntimeError, StopIteration, subprocess.TimeoutExpired):
             logging.exception("KataGo move failed")
         self.respond(502, {"error": "KataGo did not return a move", "stage": stage})
