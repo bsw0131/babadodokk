@@ -24,7 +24,7 @@ button{cursor:pointer}button:disabled{opacity:.48;cursor:default}:focus-visible{
 <body><main>
 <header><h1>오목 연습실</h1><nav aria-label="다른 게임"><a href="/">게임 선택</a><a href="/go.html">바둑</a><a href="/janggi.html">장기</a></nav></header>
 <div class="layout">
-<canvas id="board" width="900" height="900" tabindex="0" aria-label="15×15 오목판. 방향키로 선택하고 Enter로 착수합니다." aria-describedby="status"></canvas>
+<canvas id="board" width="900" height="900" tabindex="0" aria-label="15×15 오목판. 같은 교차점을 두 번 눌러 착수합니다. 방향키로 선택하고 Enter로 착수합니다." aria-describedby="status"></canvas>
 <aside>
 <label>컴퓨터 난이도<select id="level"></select></label>
 <label>내 돌<select id="side"><option value="1">흑 · 먼저 두기</option><option value="2">백 · 나중에 두기</option></select></label>
@@ -35,7 +35,7 @@ button{cursor:pointer}button:disabled{opacity:.48;cursor:default}:focus-visible{
 <p id="review-label" role="status"></p><input id="review-slider" type="range" min="0" aria-label="복기할 수">
 <div class="actions"><button id="prev">이전 수</button><button id="next">다음 수</button></div>
 </section>
-<details><summary>대국 규칙</summary><p>흑이 먼저 둡니다. 가로·세로·대각선으로 돌을 다섯 개 이상 연달아 놓으면 이기는 자유룰입니다. 금수는 없으며, 판이 가득 차면 무승부입니다. 급수는 연습용 난이도입니다.</p></details>
+<details><summary>대국 규칙</summary><p>흑이 먼저 둡니다. 교차점을 한 번 눌러 자리를 확인하고, 같은 곳을 한 번 더 눌러 착수합니다. 가로·세로·대각선으로 돌을 다섯 개 이상 연달아 놓으면 이기는 자유룰입니다. 금수는 없으며, 판이 가득 차면 무승부입니다. 급수는 연습용 난이도입니다.</p></details>
 </aside></div></main>
 <script>
 'use strict';
@@ -127,7 +127,10 @@ const margin = 43, step = (canvas.width-2*margin)/(SIDE-1);
 for (let level=18;level>=1;level--) byId('level').add(new Option(level+'급',level));
 let player, opponent, board, moves, level, turn, win, result, review, cursor, keyboard, timer;
 
+let pendingPoint = null;
+
 function reset() {
+  pendingPoint = null;
   clearTimeout(timer);
   board = new Uint8Array(LENGTH);
   moves = [];
@@ -161,6 +164,7 @@ function scheduleComputer() {
 }
 
 function humanMove(point) {
+  pendingPoint = null;
   if (turn!==player || review!==null || result) return;
   if (board[point]) {
     render('이미 돌이 있는 자리입니다.');
@@ -170,6 +174,7 @@ function humanMove(point) {
 }
 
 function undo() {
+  pendingPoint = null;
   clearTimeout(timer);
   if (moves.at(-1)?.color===opponent) board[moves.pop().point] = 0;
   if (moves.at(-1)?.color===player) board[moves.pop().point] = 0;
@@ -225,8 +230,9 @@ function draw() {
       ctx.fill();
     }
   }
-  if (keyboard && review===null && !result) {
-    const [x,y] = coords(cursor);
+  const marked = pendingPoint ?? (keyboard ? cursor : null);
+  if (marked!==null && review===null && !result) {
+    const [x,y] = coords(marked);
     ctx.lineWidth = 4;
     ctx.strokeStyle = '#005d46';
     ctx.strokeRect(margin+x*step-step/2,margin+y*step-step/2,step,step);
@@ -254,6 +260,7 @@ function render(message) {
 }
 
 function showReview(at) {
+  pendingPoint = null;
   review = at;
   render();
 }
@@ -263,9 +270,17 @@ canvas.addEventListener('click',event=>{
   const x = Math.round(((event.clientX-bounds.left)*canvas.width/bounds.width-margin)/step);
   const y = Math.round(((event.clientY-bounds.top)*canvas.height/bounds.height-margin)/step);
   keyboard = false;
-  if (inside(x,y)) {
-    cursor = pointAt(x,y);
-    humanMove(cursor);
+  if (!inside(x,y)) {
+    pendingPoint = null;
+    render();
+    return;
+  }
+  if (turn!==player || review!==null || result) return;
+  cursor = pointAt(x,y);
+  if (board[cursor] || pendingPoint===cursor) humanMove(cursor);
+  else {
+    pendingPoint = cursor;
+    render(name(cursor)+' 선택 · 같은 자리를 다시 누르면 착수합니다.');
   }
 });
 canvas.addEventListener('keydown',event=>{
@@ -280,7 +295,8 @@ canvas.addEventListener('keydown',event=>{
   const [x,y] = coords(cursor);
   if (inside(x+delta[0],y+delta[1])) cursor=pointAt(x+delta[0],y+delta[1]);
   keyboard = true;
-  draw();
+  pendingPoint = null;
+  render();
 });
 byId('start').addEventListener('click',reset);
 byId('undo').addEventListener('click',undo);
