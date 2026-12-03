@@ -22,11 +22,12 @@ button{cursor:pointer}button:disabled{opacity:.48;cursor:default}:focus-visible{
 </style>
 </head>
 <body><main>
-<header><h1>오목 연습실</h1><nav aria-label="다른 게임"><a href="/">바둑</a><a href="/janggi.html">장기</a></nav></header>
+<header><h1>오목 연습실</h1><nav aria-label="다른 게임"><a href="/">게임 선택</a><a href="/go.html">바둑</a><a href="/janggi.html">장기</a></nav></header>
 <div class="layout">
 <canvas id="board" width="900" height="900" tabindex="0" aria-label="15×15 오목판. 방향키로 선택하고 Enter로 착수합니다." aria-describedby="status"></canvas>
 <aside>
 <label>컴퓨터 난이도<select id="level"></select></label>
+<label>내 돌<select id="side"><option value="1">흑 · 먼저 두기</option><option value="2">백 · 나중에 두기</option></select></label>
 <button class="primary wide" id="start">새 대국</button>
 <p id="status" role="status"></p>
 <div class="actions"><button id="undo">무르기</button><button id="review-toggle">복기</button></div>
@@ -38,7 +39,7 @@ button{cursor:pointer}button:disabled{opacity:.48;cursor:default}:focus-visible{
 </aside></div></main>
 <script>
 'use strict';
-const SIDE = 15, LENGTH = SIDE * SIDE, HUMAN = 1, CPU = 2;
+const SIDE = 15, LENGTH = SIDE * SIDE, BLACK = 1, WHITE = 2;
 const DIRECTIONS = [[1,0],[0,1],[1,1],[1,-1]];
 const LETTERS = 'ABCDEFGHJKLMNOP';
 const byId = id => document.getElementById(id);
@@ -46,7 +47,7 @@ const inside = (x,y) => x>=0 && x<SIDE && y>=0 && y<SIDE;
 const pointAt = (x,y) => y*SIDE+x;
 const coords = point => [point%SIDE,Math.floor(point/SIDE)];
 const name = point => LETTERS[point%SIDE]+(SIDE-Math.floor(point/SIDE));
-const colorName = color => color===HUMAN ? '흑' : '백';
+const colorName = color => color===BLACK ? '흑' : '백';
 
 function line(board,point,color,dx,dy) {
   const [x,y] = coords(point);
@@ -99,11 +100,12 @@ function candidates(board) {
   return nearby.size ? [...nearby] : [Math.floor(LENGTH/2)];
 }
 
-function choose(board,level,random=Math.random) {
+function choose(board,level,computer,random=Math.random) {
+  const human = 3 - computer;
   const strength = (18-level)/17;
   const ranked = candidates(board).map(point => {
-    const attack = value(board,point,CPU);
-    const defense = value(board,point,HUMAN);
+    const attack = value(board,point,computer);
+    const defense = value(board,point,human);
     const [x,y] = coords(point);
     const centrality = 14-Math.abs(x-7)-Math.abs(y-7);
     return {point,attack,defense,score:Math.log1p(attack)
@@ -123,13 +125,15 @@ const canvas = byId('board');
 const ctx = canvas.getContext('2d');
 const margin = 43, step = (canvas.width-2*margin)/(SIDE-1);
 for (let level=18;level>=1;level--) byId('level').add(new Option(level+'급',level));
-let board, moves, level, turn, win, result, review, cursor, keyboard, timer;
+let player, opponent, board, moves, level, turn, win, result, review, cursor, keyboard, timer;
 
 function reset() {
   clearTimeout(timer);
   board = new Uint8Array(LENGTH);
   moves = [];
-  turn = HUMAN;
+  turn = BLACK;
+  player = Number(byId("side").value);
+  opponent = 3 - player;
   level = Number(byId('level').value);
   win = [];
   result = '';
@@ -137,6 +141,7 @@ function reset() {
   cursor = Math.floor(LENGTH/2);
   keyboard = false;
   render();
+  if (turn === opponent) scheduleComputer();
 }
 
 function place(point) {
@@ -148,11 +153,15 @@ function place(point) {
   else if (moves.length===LENGTH) result = '무승부';
   turn = 3-turn;
   render();
-  if (!result && turn===CPU) timer = setTimeout(()=>place(choose(board,level)),170);
+  if (!result && turn===opponent) scheduleComputer();
+}
+
+function scheduleComputer() {
+  timer = setTimeout(()=>place(choose(board,level,opponent)),170);
 }
 
 function humanMove(point) {
-  if (turn!==HUMAN || review!==null || result) return;
+  if (turn!==player || review!==null || result) return;
   if (board[point]) {
     render('이미 돌이 있는 자리입니다.');
     return;
@@ -162,9 +171,9 @@ function humanMove(point) {
 
 function undo() {
   clearTimeout(timer);
-  if (moves.at(-1)?.color===CPU) board[moves.pop().point] = 0;
-  if (moves.at(-1)?.color===HUMAN) board[moves.pop().point] = 0;
-  turn = HUMAN;
+  if (moves.at(-1)?.color===opponent) board[moves.pop().point] = 0;
+  if (moves.at(-1)?.color===player) board[moves.pop().point] = 0;
+  turn = player;
   result = '';
   win = [];
   render();
@@ -203,14 +212,14 @@ function draw() {
     const [cx,cy] = coords(point);
     const x=margin+cx*step, y=margin+cy*step, radius=step*0.44;
     const gradient = ctx.createRadialGradient(x-radius*.35,y-radius*.35,1,x,y,radius);
-    gradient.addColorStop(0,color===HUMAN?'#5c6565':'#fffdf3');
-    gradient.addColorStop(1,color===HUMAN?'#0a0d0d':'#bfbdaf');
+    gradient.addColorStop(0,color===BLACK?'#5c6565':'#fffdf3');
+    gradient.addColorStop(1,color===BLACK?'#0a0d0d':'#bfbdaf');
     ctx.fillStyle = gradient;
     ctx.beginPath();
     ctx.arc(x,y,radius,0,Math.PI*2);
     ctx.fill();
     if (point===visible.at(-1).point || (visible.length===moves.length && win.includes(point))) {
-      ctx.fillStyle = color===HUMAN?'#f8d775':'#75441f';
+      ctx.fillStyle = color===BLACK?'#f8d775':'#75441f';
       ctx.beginPath();
       ctx.arc(x,y,step*.09,0,Math.PI*2);
       ctx.fill();
@@ -228,9 +237,9 @@ function render(message) {
   draw();
   const reviewing = review!==null;
   byId('status').textContent = reviewing ? '복기 중'
-    : message ?? (result || (turn===CPU ? '컴퓨터가 생각 중입니다…' : '흑 차례 · 컴퓨터 '+level+'급'));
-  byId('undo').disabled = reviewing || !moves.length;
-  byId('review-toggle').disabled = !reviewing && (!moves.length || (turn===CPU && !result));
+    : message ?? (result || (turn===opponent ? '컴퓨터가 생각 중입니다…' : colorName(player)+' 차례 · 컴퓨터 '+level+'급'));
+  byId('undo').disabled = reviewing || !moves.some(move => move.color===player);
+  byId('review-toggle').disabled = !reviewing && (!moves.length || (turn===opponent && !result));
   byId('review-toggle').textContent = reviewing ? '대국 화면' : '복기';
   byId('review').hidden = !reviewing;
   if (reviewing) {
