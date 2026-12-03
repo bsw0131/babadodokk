@@ -28,11 +28,12 @@ button,select{font:inherit;color:inherit}button:focus-visible,select:focus-visib
 </style>
 </head>
 <body><main>
-<header><h1>장기 연습실</h1><nav aria-label="다른 게임"><a href="/">바둑</a> · <a href="/omok.html">오목</a></nav></header>
+<header><h1>장기 연습실</h1><nav aria-label="다른 게임"><a href="/">게임 선택</a> · <a href="/go.html">바둑</a> · <a href="/omok.html">오목</a></nav></header>
 <div class="layout">
 <div class="board"><canvas id="lines" width="900" height="1000" aria-hidden="true"></canvas><div class="squares" id="squares" aria-label="9×10 장기판"></div></div>
 <aside>
 <label>컴퓨터 난이도<select id="level"></select></label>
+<label>내 편<select id="side"><option value="1">초 · 먼저 두기</option><option value="-1">한 · 나중에 두기</option></select></label>
 <button class="control primary wide" id="start">새 대국</button>
 <p id="status" role="status"></p>
 <div class="controls">
@@ -45,7 +46,7 @@ button,select{font:inherit;color:inherit}button:focus-visible,select:focus-visib
 <div class="controls"><button class="control" id="previous">이전 수</button><button class="control" id="next">다음 수</button></div>
 </section>
 <details><summary>연습 대국 규칙</summary>
-<p>초가 먼저 둡니다. 기물을 누르면 갈 수 있는 교차점이 표시됩니다. 장군을 피할 수 없으면 외통패입니다.</p>
+<p>초가 먼저 둡니다. 한을 선택하면 컴퓨터가 초로 먼저 둡니다. 기물을 누르면 갈 수 있는 교차점이 표시됩니다. 장군을 피할 수 없으면 외통패입니다.</p>
 <p>양쪽이 연속으로 쉬거나 같은 배치와 차례가 세 번 나오거나, 빅장 상태가 다음 수에도 유지되면 기물 점수로 판정합니다. 점수 판정 버튼으로 직접 끝낼 수도 있습니다. 차 13, 포 7, 마 5, 상·사 3, 졸·병 2점이며 한에는 덤 1.5점이 있습니다.</p>
 <p>초와 한의 포진은 고정입니다. 난이도 숫자는 게임 내 연습용 단계입니다.</p>
 </details>
@@ -53,7 +54,7 @@ button,select{font:inherit;color:inherit}button:focus-visible,select:focus-visib
 </div></main>
 <script>
 'use strict';
-const COLS = 9, ROWS = 10, HUMAN = 1, CPU = -1, HAN_BONUS = 1.5;
+const COLS = 9, ROWS = 10, CHO = 1, HAN = -1, HAN_BONUS = 1.5;
 const KING = 1, GUARD = 2, ROOK = 3, CANNON = 4, HORSE = 5, ELEPHANT = 6, PAWN = 7;
 const VALUE = [0, 0, 3, 13, 7, 5, 3, 2];
 const CHO_NAMES = ['', '楚', '士', '車', '包', '馬', '象', '卒'];
@@ -65,14 +66,14 @@ const PALACES = [0,7];
 const byId = id => document.getElementById(id);
 const index = (x,y) => y * COLS + x;
 const inside = (x,y) => x >= 0 && x < COLS && y >= 0 && y < ROWS;
-const sideName = side => side === HUMAN ? '초' : '한';
-const pieceName = piece => piece === CPU * PAWN ? '병' : NAMES[Math.abs(piece)];
+const sideName = side => side === CHO ? '초' : '한';
+const pieceName = piece => piece === HAN * PAWN ? '병' : NAMES[Math.abs(piece)];
 
 function startingBoard() {
   const board = new Int8Array(COLS * ROWS);
   const back = [ROOK,HORSE,ELEPHANT,GUARD,0,GUARD,ELEPHANT,HORSE,ROOK];
-  for (const side of [HUMAN, CPU]) {
-    const row = offset => side === HUMAN ? 9 - offset : offset;
+  for (const side of [CHO, HAN]) {
+    const row = offset => side === CHO ? 9 - offset : offset;
     back.forEach((piece,x) => board[index(x,row(0))] = side * piece);
     board[index(4,row(1))] = side * KING;
     for (const x of [1,7]) board[index(x,row(2))] = side * CANNON;
@@ -102,7 +103,7 @@ function pieceMoves(board, from) {
     if (Math.sign(board[to]) !== side) moves.push(to);
   }
   if (kind === KING || kind === GUARD) {
-    const ownPalace = side === HUMAN ? 7 : 0;
+    const ownPalace = side === CHO ? 7 : 0;
     for (const [dx,dy] of [...ORTHOGONAL,...DIAGONAL]) {
       if (palaceAt(x+dx,y+dy) !== ownPalace) continue;
       if (dx && dy && !(onDiagonal(x,y,top) && onDiagonal(x+dx,y+dy,top))) continue;
@@ -112,7 +113,7 @@ function pieceMoves(board, from) {
     add(x-1,y);
     add(x+1,y);
     add(x,y-side);
-    if (top === (side === HUMAN ? 0 : 7) && onDiagonal(x,y,top)) {
+    if (top === (side === CHO ? 0 : 7) && onDiagonal(x,y,top)) {
       for (const dx of [-1,1]) {
         if (palaceAt(x+dx,y-side) === top && onDiagonal(x+dx,y-side,top)) add(x+dx,y-side);
       }
@@ -193,7 +194,7 @@ function evaluate(board) {
     if (!piece) return;
     const side = Math.sign(piece), kind = Math.abs(piece);
     const x = point % COLS, y = Math.floor(point / COLS);
-    const progress = side === HUMAN ? 9-y : y;
+    const progress = side === CHO ? 9-y : y;
     const position = kind === PAWN ? progress*0.16
       : [HORSE,ELEPHANT,CANNON,ROOK].includes(kind) ? (4-Math.abs(x-4))*0.1+progress*0.06 : 0;
     score -= side*(VALUE[kind]+position);
@@ -201,23 +202,26 @@ function evaluate(board) {
   return score;
 }
 
-function choose(board,rank) {
+function choose(board,rank,computer) {
+  const human = -computer;
+  const value = position => evaluate(position) * -computer;
   const strength = (18-rank)/17;
-  const moves = legalMoves(board,CPU).map(move => ({
-    move, value:evaluate(move.after), noise:Math.random()*(0.12+5*(1-strength)**2)
+  const moves = legalMoves(board,computer).map(move => ({
+    move, value:value(move.after), noise:Math.random()*(0.12+5*(1-strength)**2)
   })).sort((a,b) => b.value+b.noise-a.value-a.noise);
   if (!moves.length) return null;
   const shortlist = moves.slice(0,3+Math.round(strength*9));
   for (const candidate of shortlist) {
-    const replies = legalMoves(candidate.move.after,HUMAN);
-    if (!replies.length && inCheck(candidate.move.after,HUMAN)) return candidate.move;
-    const worst = replies.reduce((value,reply) => Math.min(value,evaluate(reply.after)),candidate.value);
+    const replies = legalMoves(candidate.move.after,human);
+    if (!replies.length && inCheck(candidate.move.after,human)) return candidate.move;
+    const worst = replies.reduce((valueSoFar,reply) => Math.min(valueSoFar,value(reply.after)),candidate.value);
     candidate.value += (worst-candidate.value)*(0.18+strength*0.82);
   }
   shortlist.sort((a,b) => b.value+b.noise-a.value-a.noise);
   const best = shortlist[0].move;
   // In a material ending, accept a straight score decision when ahead.
-  if (!inCheck(board,CPU) && material(board,CPU)+HAN_BONUS > material(board,HUMAN)
+  const points = side => material(board,side)+(side===HAN ? HAN_BONUS : 0);
+  if (!inCheck(board,computer) && points(computer) > points(human)
       && (passes === 1 || facing(board))) return null;
   return best;
 }
@@ -255,7 +259,7 @@ for (const top of PALACES) {
 }
 lines.stroke();
 
-let board, turn, rank, passes, history, result, selection, targets, review, timer;
+let player, opponent, board, turn, rank, passes, history, result, selection, targets, review, timer;
 function frame(move=null) {
   return {board,turn,passes,move};
 }
@@ -263,7 +267,9 @@ function frame(move=null) {
 function reset() {
   clearTimeout(timer);
   board = startingBoard();
-  turn = HUMAN;
+  turn = CHO;
+  player = Number(byId("side").value);
+  opponent = -player;
   rank = Number(byId('level').value);
   passes = 0;
   history = [frame()];
@@ -271,6 +277,7 @@ function reset() {
   review = null;
   clearSelection();
   render();
+  if (turn === opponent) scheduleComputer();
 }
 
 function clearSelection() {
@@ -279,7 +286,7 @@ function clearSelection() {
 }
 
 function playable() {
-  return !result && review === null && turn === HUMAN;
+  return !result && review === null && turn === player;
 }
 
 function selectSquare(point) {
@@ -289,18 +296,18 @@ function selectSquare(point) {
     applyMove(move);
     return;
   }
-  if (selection === point || board[point] <= 0) clearSelection();
+  if (selection === point || Math.sign(board[point]) !== player) clearSelection();
   else {
     selection = point;
-    targets = legalMoves(board,HUMAN,point);
+    targets = legalMoves(board,player,point);
   }
   render();
 }
 
 function finishByScore(reason) {
-  const cho = material(board,HUMAN);
-  const han = material(board,CPU)+HAN_BONUS;
-  result = sideName(cho > han ? HUMAN : CPU)+' '+Math.abs(cho-han)+'점 승 · '+reason;
+  const cho = material(board,CHO);
+  const han = material(board,HAN)+HAN_BONUS;
+  result = sideName(cho > han ? CHO : HAN)+' '+Math.abs(cho-han)+'점 승 · '+reason;
 }
 
 function applyMove(move) {
@@ -322,13 +329,17 @@ function applyMove(move) {
     }
   }
   render();
-  if (!result && turn === CPU) timer = setTimeout(() => applyMove(choose(board,rank)),150);
+  if (!result && turn === opponent) scheduleComputer();
+}
+
+function scheduleComputer() {
+  timer = setTimeout(() => applyMove(choose(board,rank,opponent)),150);
 }
 
 function undo() {
   clearTimeout(timer);
   do history.pop();
-  while (history.length>1 && history.at(-1).turn!==HUMAN);
+  while (history.length>1 && history.at(-1).turn!==player);
   ({board,turn,passes}=history.at(-1));
   result = null;
   clearSelection();
@@ -362,14 +373,15 @@ function render() {
     tile.append(mark);
   }
   byId('pass').disabled = !allowed || checked;
-  byId('undo').disabled = reviewing || history.length<2;
+  byId('undo').disabled = reviewing || !history.slice(0,-1).some(entry => entry.turn===player);
   byId('score').disabled = !allowed || history.length<2;
-  byId('review-toggle').disabled = !reviewing && ((!result && turn===CPU) || history.length<2);
+  byId('review-toggle').disabled = !reviewing && ((!result && turn===opponent) || history.length<2);
   byId('review-toggle').textContent = reviewing ? '대국 화면' : '복기';
   byId('review').hidden = !reviewing;
+  const playerTurn = sideName(player)+' 차례';
   byId('status').textContent = reviewing ? '복기 중'
-    : result ?? (turn===CPU ? '컴퓨터가 생각 중입니다…' : checked ? '장군 · 초 차례' : facing(board) ? '빅장 · 초 차례' : '초 차례 · 컴퓨터 '+rank+'급');
-  byId('totals').textContent = '기물 점수 · 초 '+material(current.board,HUMAN)+' / 한 '+(material(current.board,CPU)+HAN_BONUS);
+    : result ?? (turn===opponent ? '컴퓨터가 생각 중입니다…' : checked ? '장군 · '+playerTurn : facing(board) ? '빅장 · '+playerTurn : playerTurn+' · 컴퓨터 '+rank+'급');
+  byId('totals').textContent = '기물 점수 · 초 '+material(current.board,CHO)+' / 한 '+(material(current.board,HAN)+HAN_BONUS);
   const taken = history.slice(1,(review ?? history.length-1)+1).map(entry=>entry.move.captured).filter(Boolean);
   byId('captured').textContent = '초가 잡은 기물 '+taken.filter(piece=>piece<0).length+' · 한이 잡은 기물 '+taken.filter(piece=>piece>0).length;
   if (reviewing) {
@@ -384,7 +396,7 @@ function render() {
 }
 
 byId('start').addEventListener('click',reset);
-byId('pass').addEventListener('click',() => {if (playable() && !inCheck(board,HUMAN)) applyMove(null)});
+byId('pass').addEventListener('click',() => {if (playable() && !inCheck(board,player)) applyMove(null)});
 byId('undo').addEventListener('click',undo);
 byId('score').addEventListener('click',() => {
   if (playable() && history.length>1 && confirm('현재 기물 점수로 대국을 끝낼까요?')) {
