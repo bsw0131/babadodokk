@@ -1,0 +1,135 @@
+import hashlib
+import json
+import logging
+import re
+import subprocess
+import tempfile
+import threading
+import urllib.request
+import zipfile
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+
+CACHE = Path(tempfile.gettempdir()) / "babadodokk-katago-v1181"
+LOCK = threading.Lock()
+ASSETS = {
+    "engine.zip": (
+        "https://github.com/lightvector/KataGo/releases/download/v1.18.1/katago-v1.18.1-eigenavx2-linux-x64.zip",
+        "33e79780dbe3bf6ee859e16f64952cdfc90f7210c8f71ad978ffcba85ad20d79",
+    ),
+    "model.txt.gz": (
+        "https://media.katagotraining.org/uploaded/networks/models/kata1/kata1-b6c96-s175395328-d26788732.txt.gz",
+        "48d6754de3c4754f95bf6a5ca40957a49e5e915aaaeeede133a17b9ccf8fa5fcb",
+    ),
+    "human.bin.gz": (
+        "https://github.com/lightvector/KataGo/releases/download/v1.15.0/b18c384nbt-humanv0.bin.gz",
+        "637746e44f0efe00ad1245a50aa9bbf0716efe364c43965ead97bd6835d84ab5",
+    ),
+}
+
+
+def download(name):
+    dest = CACHE / name
+    if dest.is_file():
+        return dest
+    url, checksum = ASSETS[name]
+    partial = dest.with_suffix(".part")
+    digest = hashlib.sha256()
+    try:
+        with urllib.request.urlopen(url, timeout=20) as source, partial.open("wb") as target:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+                target.write(chunk)
+        if digest.hexdigest() != checksum:
+            raise RuntimeError(f"Checksum mismatch: {name}")
+        partial.replace(dest)
+    finally:
+        partial.unlink(missing_ok=True)
+    return dest
+
+
+def command():
+    with LOCK:
+        CACHE.mkdir(exist_ok=True)
+        executable = CACHE / "katago"
+        config = CACHE / "analysis_example.cfg"
+        if not executable.exists() or not config.exists():
+            with zipfile.ZipFile(download("engine.zip")) as archive:
+                for name in ("katago", "analysis_example.cfg"):
+                    archive.extract(name, CACHE)
+            executable.chmod(0o700)
+            (CACHE / "engine.zip").unlink()
+        model = download("model.txt.gz")
+        human = download("human.bin.gz")
+    return [
+        str(executable), "analysis", "-config", str(config), "-model", str(model),
+        "-human-model", str(human),
+        "-override-config",
+        "numAnalysisThreads=1,numSearchThreadsPerAnalysisThread=2,nnMaxBatchSize=4,logToStderr=true",
+    ]
+
+
+def request_query(payload):
+    size, level, moves = payload["size"], payload["level"], payload["moves"]
+    if type(level) is not int or not 1 <= level <= 18 or type(size) is not int or size not in (13, 19):
+        raise ValueError
+    if not isinstance(moves, list) or len(moves) > 1000 or len(moves) % 2 != 1:
+        raise ValueError
+    for i, move in enumerate(moves):
+        if not isinstance(move, list) or len(move) != 2:
+            raise ValueError
+        color, point = move
+        if color != ("W" if i % 2 else "B") or not isinstance(point, str):
+            raise ValueError
+        if point != "pass" and (
+            not re.fullmatch("[A-T][1-9][0-9]?", point)
+            or point[0] not in "ABCDEFGHJKLMNOPQRST"[:size]
+            or int(point[1:]) > size
+        ):
+            raise ValueError
+    return dict(
+        id="human-move", rules="chinese", komi=7.5, boardXSize=size, boardYSize=size,
+        moves=moves, maxVisits=32, includePolicy=True,
+        overrideSettings=dict(humanSLProfile=f"rank_{level}k", ignorePreRootHistory=False),
+    )
+
+
+class handler(BaseHTTPRequestHandler):
+    def respond(self, status, body):
+        message = json.dumps(body, separators=(",", ":")).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(message)))
+        self.end_headers()
+        self.wfile.write(message)
+
+    def do_POST(self):
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 32768 or self.headers.get_content_type() != "application/json":
+                raise ValueError
+            query = request_query(json.loads(self.rfile.read(length)))
+        except (KeyError, TypeError, ValueError):
+            return self.respond(400, {"error": "Invalid game record"})
+        try:
+            run = subprocess.run(
+                command(), input=json.dumps(query) + "\n",
+                text=True, capture_output=True, cwd=CACHE, timeout=30, check=True,
+            )
+            result = next(
+                item for item in map(json.loads, run.stdout.splitlines()) if "humanPolicy" in item
+            )
+            policy = result["humanPolicy"]
+            if len(policy) != query["boardXSize"] ** 2 + 1:
+                raise ValueError("Wrong policy size")
+            best = min(result.get("moveInfos", []), key=lambda move: move["order"], default={})
+            return self.respond(200, {
+                "policy": policy, "pass": best.get("move") == "pass",
+                "profile": query["overrideSettings"]["humanSLProfile"],
+            })
+        except subprocess.CalledProcessError as error:
+            logging.error("KataGo process error: %s", (error.stderr or "")[-3000:])
+        except (OSError, ValueError, RuntimeError, StopIteration, subprocess.TimeoutExpired):
+            logging.exception("KataGo move failed")
+        self.respond(502, {"error": "KataGo did not return a move"})
