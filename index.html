@@ -10,7 +10,7 @@
 header{border-bottom:1px solid #38443f;margin-bottom:24px;padding-bottom:16px}h1{font-size:clamp(28px,5vw,46px);margin:0}header p{margin:6px 0 0;color:#bac9bf}
 .layout{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:24px;align-items:start}
 canvas{width:100%;height:auto;display:block;border-radius:14px;background:#dca85e;box-shadow:0 12px 38px #0005;touch-action:manipulation}
-aside{background:#202a26;border:1px solid #38443f;border-radius:14px;padding:18px}.settings,.actions,.captures{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#review{margin-top:16px;border-top:1px solid #435349;padding-top:14px}#review p{margin:8px 0}#review button,#review input{width:100%}#review .actions{margin-top:8px}#analysis-result{line-height:1.55}aside{background:#202a26;border:1px solid #38443f;border-radius:14px;padding:18px}.settings,.actions,.captures{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 label{display:grid;gap:6px}button,select{font:inherit;border:1px solid #56685e;border-radius:8px;padding:10px;background:#293630;color:inherit}button{cursor:pointer}button:disabled{opacity:.45;cursor:default}button:focus-visible,select:focus-visible,canvas:focus-visible{outline:3px solid #a4d3b4;outline-offset:3px}
 #start{width:100%;margin-top:12px;background:#bde2c5;color:#14241b;font-weight:750}hr{border:0;border-top:1px solid #435349;margin:18px 0}
 #status{font-weight:750;min-height:3em;margin:0 0 12px}.captures,details{margin-top:16px;color:#cfdbd1}summary{cursor:pointer}details p{font-size:.9rem;line-height:1.6}
@@ -32,6 +32,14 @@ label{display:grid;gap:6px}button,select{font:inherit;border:1px solid #56685e;b
 <p id="status" role="status"></p>
 <div class="actions"><button id="pass">패스</button><button id="undo">무르기</button></div>
 <div class="captures"><span id="black"></span><span id="white"></span></div>
+<button id="review-toggle" style="width:100%;margin-top:16px">복기</button>
+<section id="review" aria-label="대국 복기" hidden>
+<p id="review-position" role="status"></p>
+<input id="review-slider" type="range" min="0" aria-label="복기할 수">
+<div class="actions"><button id="review-prev">이전 수</button><button id="review-next">다음 수</button></div>
+<button id="analyze" style="margin-top:8px">KataGo 분석</button>
+<div id="analysis-result" role="status"></div>
+</section>
 <details><summary>대국 규칙과 계가</summary><p>돌은 선이 교차하는 곳에 놓습니다. 상하좌우로 이어진 돌의 빈 이웃이 모두 막히면 잡힙니다. 자살수와 같은 판에서 같은 차례가 반복되는 착수는 금지됩니다.</p><p>연속 두 번 패스하면 판 위의 돌과 한 색만 둘러싼 빈 점을 합산합니다. 백 덤은 7.5집입니다. 죽은 돌은 자동으로 제거하지 않으므로 확실히 잡은 뒤 패스하세요.</p><p>18급이 가장 쉽고 10급이 가장 어렵습니다. 급수는 이 게임에서 사용하는 연습용 단계입니다.</p></details>
 </aside>
 </div>
@@ -187,10 +195,13 @@ const byId = id => document.getElementById(id);
 const canvas = byId('board'), ctx = canvas.getContext('2d');
 const sizeInput = byId('size'), levelInput = byId('level');
 for (let level = 18; level >= 10; level--) levelInput.add(new Option(level + '급', level));
+let reviewIndex = null, analysisRequest;
 let size, level, neighbors, board, turn, passes, captures, last, history, seen, timer, cursor, keyboard;
 const margin = 47, span = canvas.width - 2 * margin;
 
 function reset() {
+  reviewIndex = null;
+  clearAnalysis();
   clearTimeout(timer);
   size = Number(sizeInput.value);
   level = Number(levelInput.value);
@@ -208,7 +219,7 @@ function reset() {
 }
 
 function record(move, point) {
-  history.push({board, turn, passes, captures, last});
+  history.push({board, turn, passes, captures, last, point});
   turn = 3 - turn;
   passes = move ? 0 : passes + 1;
   last = move ? point : null;
@@ -234,7 +245,7 @@ function undo() {
 }
 
 function humanMove(point) {
-  if (turn !== HUMAN || passes >= 2) return;
+  if (reviewIndex !== null || turn !== HUMAN || passes >= 2) return;
   const move = point === null ? null : play(board, point, HUMAN, neighbors, seen);
   if (move?.error) {
     render(ILLEGAL[move.error]);
@@ -251,6 +262,9 @@ function humanMove(point) {
 }
 
 function draw() {
+  const frame = reviewIndex === null ? null : history[reviewIndex];
+  const displayBoard = frame?.board ?? board;
+  const displayLast = frame ? frame.last : last;
   const step = span / (size - 1);
   const wood = ctx.createLinearGradient(0, 0, 900, 900);
   wood.addColorStop(0, '#efbc76');
@@ -284,25 +298,25 @@ function draw() {
     ctx.arc(margin + x * step, margin + y * step, 4, 0, 2 * Math.PI);
     ctx.fill();
   }
-  for (let i = 0; i < board.length; i++) {
+  for (let i = 0; i < displayBoard.length; i++) {
     const x = margin + i % size * step, y = margin + Math.floor(i / size) * step;
-    if (board[i]) {
+    if (displayBoard[i]) {
       const radius = step * 0.46;
       const stone = ctx.createRadialGradient(x - radius / 3, y - radius / 3, 1, x, y, radius);
-      stone.addColorStop(0, board[i] === HUMAN ? '#586165' : '#fffdf2');
-      stone.addColorStop(1, board[i] === HUMAN ? '#080b0d' : '#c8c7bd');
+      stone.addColorStop(0, displayBoard[i] === HUMAN ? '#586165' : '#fffdf2');
+      stone.addColorStop(1, displayBoard[i] === HUMAN ? '#080b0d' : '#c8c7bd');
       ctx.fillStyle = stone;
       ctx.beginPath();
       ctx.arc(x, y, radius, 0, 2 * Math.PI);
       ctx.fill();
-      if (i === last) {
-        ctx.fillStyle = board[i] === HUMAN ? '#f8db8e' : '#815329';
+      if (i === displayLast) {
+        ctx.fillStyle = displayBoard[i] === HUMAN ? '#f8db8e' : '#815329';
         ctx.beginPath();
         ctx.arc(x, y, step * 0.105, 0, 2 * Math.PI);
         ctx.fill();
       }
     }
-    if (keyboard && i === cursor) {
+    if (reviewIndex === null && keyboard && i === cursor) {
       ctx.strokeStyle = '#005a43';
       ctx.lineWidth = 4;
       ctx.strokeRect(x - step * 0.43, y - step * 0.43, step * 0.86, step * 0.86);
@@ -312,10 +326,26 @@ function draw() {
 
 function render(message) {
   draw();
-  byId('pass').disabled = turn !== HUMAN || passes >= 2;
-  byId('undo').disabled = history.length === 0;
-  byId('black').textContent = '흑 잡은 돌 ' + captures[HUMAN];
-  byId('white').textContent = '백 잡은 돌 ' + captures[COMPUTER];
+  const reviewing = reviewIndex !== null;
+  const taken = (reviewing && history[reviewIndex]?.captures) || captures;
+  byId('pass').disabled = reviewing || turn !== HUMAN || passes >= 2;
+  byId('undo').disabled = reviewing || history.length === 0;
+  byId('review-toggle').disabled = !reviewing && (!history.length || (turn !== HUMAN && passes < 2));
+  byId('review-toggle').textContent = reviewing ? '대국 화면으로' : '복기';
+  byId('review').hidden = !reviewing;
+  byId('black').textContent = '흑이 잡은 백돌 ' + taken[HUMAN];
+  byId('white').textContent = '백이 잡은 흑돌 ' + taken[COMPUTER];
+  if (reviewing) {
+    byId('status').textContent = '복기 중';
+    const played = history[reviewIndex - 1];
+    byId('review-position').textContent = reviewIndex + ' / ' + history.length + '수'
+      + (played ? ' · ' + (played.turn === HUMAN ? '흑 ' : '백 ') + coordinate(played.point) : ' · 시작');
+    byId('review-slider').max = history.length;
+    byId('review-slider').value = reviewIndex;
+    byId('review-prev').disabled = reviewIndex === 0;
+    byId('review-next').disabled = reviewIndex === history.length;
+    return;
+  }
   if (passes >= 2) {
     const [, black, white] = areaScore(board, neighbors);
     message = (black > white ? '흑' : '백') + ' ' + Math.abs(black - white) + '집 승 · 흑 ' + black + ' / 백 ' + white;
@@ -325,6 +355,63 @@ function render(message) {
     : '컴퓨터가 생각 중입니다…');
 }
 
+function coordinate(point) {
+  return point === null ? '패스' : 'ABCDEFGHJKLMNOPQRST'[point % size] + (size - Math.floor(point / size));
+}
+
+function clearAnalysis() {
+  analysisRequest?.abort();
+  analysisRequest = undefined;
+  byId('analysis-result').textContent = '';
+  byId('analyze').disabled = false;
+}
+
+function showReview(index) {
+  reviewIndex = index;
+  clearAnalysis();
+  render();
+}
+
+async function analyzePosition() {
+  if (reviewIndex === null || analysisRequest) return;
+  const request = new AbortController();
+  analysisRequest = request;
+  const result = byId('analysis-result');
+  byId('analyze').disabled = true;
+  result.textContent = 'KataGo 분석 중…';
+  const moves = history.slice(0, reviewIndex).map(({turn, point}) => [
+    turn === HUMAN ? 'B' : 'W', point === null ? 'pass' : coordinate(point)
+  ]);
+  try {
+    const response = await fetch('/api/analyze', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({size, moves}),
+      signal: request.signal
+    });
+    const data = await response.json();
+    if (analysisRequest !== request) return;
+    if (!response.ok) {
+      result.textContent = response.status === 503 ? 'KataGo 분석 서버 연결이 필요합니다.' : '분석을 완료하지 못했습니다. 잠시 후 다시 시도하세요.';
+      return;
+    }
+    const description = data.moves.map(move => (move.move === 'pass' ? '패스' : move.move) + ' ' + Math.round(move.winrate * 100) + '%');
+    result.textContent = description.length ? '추천 수 · 현재 차례 기준 승률 ' + description.join(' · ') : '추천 수가 없습니다.';
+  } catch {
+    if (analysisRequest === request) result.textContent = 'KataGo 분석 서버에 연결할 수 없습니다.';
+  } finally {
+    if (analysisRequest === request) {
+      analysisRequest = undefined;
+      byId('analyze').disabled = false;
+    }
+  }
+}
+
+byId('review-toggle').addEventListener('click', () => showReview(reviewIndex === null ? history.length : null));
+byId('review-slider').addEventListener('input', event => showReview(Number(event.target.value)));
+byId('review-prev').addEventListener('click', () => showReview(reviewIndex - 1));
+byId('review-next').addEventListener('click', () => showReview(reviewIndex + 1));
+byId('analyze').addEventListener('click', analyzePosition);
 canvas.addEventListener('click', event => {
   const box = canvas.getBoundingClientRect();
   const column = Math.round(((event.clientX - box.left) / box.width * canvas.width - margin) / span * (size - 1));
