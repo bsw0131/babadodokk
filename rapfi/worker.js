@@ -11,9 +11,10 @@ self.onmessage = ({data}) => {
   send('INFO timeout_turn ' + budgets[level]);
   send('INFO time_left 600000');
   send('INFO max_memory 67108864');
-  send('BOARD');
+  const position = ['BOARD'];
   for (let point = 0; point < board.length; point++) {
-    if (board[point]) send((point % 15) + ',' + Math.floor(point / 15) + ',' + (board[point] === color ? 1 : 2));
+    if (board[point]) position.push((point % 15) + ',' + Math.floor(point / 15) + ',' + (board[point] === color ? 1 : 2));
   }
-  send('DONE');
+  position.push('DONE');
+  send(position.join('\n'));
 };
