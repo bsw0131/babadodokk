@@ -315,14 +315,14 @@ function scheduleComputer() {
     timer = setTimeout(()=>place(choose(board,level,opponent)),170);
     return;
   }
-  rapfiPending = {board: board.slice(), color: opponent, level};
+  rapfiPending = {moves: moves.slice(), color: opponent, level};
   rapfiTimeout = setTimeout(fallbackRapfi,18000);
   try {
     if (rapfiReady) {
       rapfiWorker.postMessage(rapfiPending);
       return;
     }
-    const worker = new Worker('/rapfi/worker.js?v=2b1d2fc');
+    const worker = new Worker('/rapfi/worker.js?v=ordered-record');
     rapfiWorker = worker;
     worker.onerror = event => {
       console.warn('Rapfi worker error', event.message);
