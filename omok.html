@@ -35,7 +35,7 @@ button{cursor:pointer}button:disabled{opacity:.48;cursor:default}:focus-visible{
 <p id="review-label" role="status"></p><input id="review-slider" type="range" min="0" aria-label="복기할 수">
 <div class="actions"><button id="prev">이전 수</button><button id="next">다음 수</button></div>
 </section>
-<details><summary>대국 규칙</summary><p>흑이 먼저 둡니다. 교차점을 한 번 눌러 자리를 확인하고, 같은 곳을 한 번 더 눌러 착수합니다. 가로·세로·대각선으로 돌을 다섯 개 이상 연달아 놓으면 이기는 자유룰입니다. 금수는 없으며, 판이 가득 차면 무승부입니다. 급수는 연습용 난이도입니다. 1~5급은 상대 응수까지 여러 수 앞을 살핍니다.</p></details>
+<details><summary>대국 규칙</summary><p>흑이 먼저 둡니다. 교차점을 한 번 눌러 자리를 확인하고, 같은 곳을 한 번 더 눌러 착수합니다. 가로·세로·대각선으로 돌을 다섯 개 이상 연달아 놓으면 이기는 자유룰입니다. 금수는 없으며, 판이 가득 차면 무승부입니다. 급수는 연습용 난이도입니다. 1~5급은 오목 전용 <a href="https://github.com/gomocalc/gomocalc.github.io/tree/3237231356a15733e22825c7af1f7843a2a6aca8">Rapfi 엔진</a>을 사용합니다. 엔진을 불러오지 못하면 기본 엔진으로 응수합니다.</p></details>
 </aside></div></main>
 <script>
 'use strict';
@@ -259,10 +259,13 @@ const ctx = canvas.getContext('2d');
 const margin = 43, step = (canvas.width-2*margin)/(SIDE-1);
 for (let level=18;level>=1;level--) byId('level').add(new Option(level+'급',level));
 let player, opponent, board, moves, level, turn, win, result, review, cursor, keyboard, timer;
+let rapfiWorker, rapfiReady = false, rapfiTimeout, rapfiPending, rapfiFallback = false;
 
 let pendingPoint = null;
 
 function reset() {
+  cancelRapfi();
+  rapfiFallback = false;
   pendingPoint = null;
   clearTimeout(timer);
   board = new Uint8Array(LENGTH);
@@ -292,8 +295,57 @@ function place(point) {
   if (!result && turn===opponent) scheduleComputer();
 }
 
+function cancelRapfi() {
+  if (rapfiPending) rapfiWorker?.terminate();
+  else return;
+  rapfiPending = null;
+  rapfiWorker = null;
+  rapfiReady = false;
+  clearTimeout(rapfiTimeout);
+}
+
+function fallbackRapfi() {
+  cancelRapfi();
+  rapfiFallback = true;
+  place(choose(board,level,opponent));
+}
+
 function scheduleComputer() {
-  timer = setTimeout(()=>place(choose(board,level,opponent)),170);
+  if (level > 5 || rapfiFallback || !moves.length) {
+    timer = setTimeout(()=>place(choose(board,level,opponent)),170);
+    return;
+  }
+  rapfiPending = {board: board.slice(), color: opponent, level};
+  rapfiTimeout = setTimeout(fallbackRapfi,18000);
+  try {
+    if (rapfiReady) {
+      rapfiWorker.postMessage(rapfiPending);
+      return;
+    }
+    const worker = new Worker('/rapfi/worker.js');
+    rapfiWorker = worker;
+    worker.onerror = () => { if (worker===rapfiWorker && rapfiPending) fallbackRapfi(); };
+    worker.onmessage = ({data}) => {
+      if (worker!==rapfiWorker || !rapfiPending) return;
+      if (data.ready) {
+        rapfiReady = true;
+        worker.postMessage(rapfiPending);
+        return;
+      }
+      const match = /^(\d+),(\d+)$/.exec(data.output?.trim());
+      if (!match) return;
+      const x=Number(match[1]), y=Number(match[2]), point=pointAt(x,y);
+      if (!inside(x,y) || board[point]) {
+        fallbackRapfi();
+        return;
+      }
+      rapfiPending = null;
+      clearTimeout(rapfiTimeout);
+      place(point);
+    };
+  } catch {
+    fallbackRapfi();
+  }
 }
 
 function humanMove(point) {
@@ -307,6 +359,7 @@ function humanMove(point) {
 }
 
 function undo() {
+  cancelRapfi();
   pendingPoint = null;
   clearTimeout(timer);
   if (moves.at(-1)?.color===opponent) board[moves.pop().point] = 0;
@@ -376,7 +429,7 @@ function render(message) {
   draw();
   const reviewing = review!==null;
   byId('status').textContent = reviewing ? '복기 중'
-    : message ?? (result || (turn===opponent ? '컴퓨터가 생각 중입니다…' : colorName(player)+' 차례 · 컴퓨터 '+level+'급'));
+    : message ?? (result || (turn===opponent ? '컴퓨터가 생각 중입니다…' : colorName(player)+' 차례 · 컴퓨터 '+level+'급'+(rapfiFallback?' · 기본 엔진':'')));
   byId('undo').disabled = reviewing || !moves.some(move => move.color===player);
   byId('review-toggle').disabled = !reviewing && (!moves.length || (turn===opponent && !result));
   byId('review-toggle').textContent = reviewing ? '대국 화면' : '복기';
