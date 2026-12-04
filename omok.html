@@ -322,9 +322,12 @@ function scheduleComputer() {
       rapfiWorker.postMessage(rapfiPending);
       return;
     }
-    const worker = new Worker('/rapfi/worker.js');
+    const worker = new Worker('/rapfi/worker.js?v=2b1d2fc');
     rapfiWorker = worker;
-    worker.onerror = () => { if (worker===rapfiWorker && rapfiPending) fallbackRapfi(); };
+    worker.onerror = event => {
+      console.warn('Rapfi worker error', event.message);
+      if (worker===rapfiWorker && rapfiPending) fallbackRapfi();
+    };
     worker.onmessage = ({data}) => {
       if (worker!==rapfiWorker || !rapfiPending) return;
       if (data.ready) {
@@ -333,7 +336,10 @@ function scheduleComputer() {
         return;
       }
       const match = /^(\d+),(\d+)$/.exec(data.output?.trim());
-      if (!match) return;
+      if (!match) {
+        if (data.output && /^ERROR|^UNKNOWN/i.test(data.output)) console.warn('Rapfi protocol:', data.output);
+        return;
+      }
       const x=Number(match[1]), y=Number(match[2]), point=pointAt(x,y);
       if (!inside(x,y) || board[point]) {
         fallbackRapfi();
