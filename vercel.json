@@ -1,0 +1,16 @@
+{
+  "rewrites": [
+    {
+      "source": "/rapfi/rapfi-single.js",
+      "destination": "https://cdn.jsdelivr.net/gh/gomocalc/gomocalc.github.io@3237231356a15733e22825c7af1f7843a2a6aca8/build/rapfi-single.js"
+    },
+    {
+      "source": "/rapfi/rapfi-single.wasm",
+      "destination": "https://cdn.jsdelivr.net/gh/gomocalc/gomocalc.github.io@3237231356a15733e22825c7af1f7843a2a6aca8/build/rapfi-single.wasm"
+    },
+    {
+      "source": "/rapfi/rapfi-single.data",
+      "destination": "https://cdn.jsdelivr.net/gh/gomocalc/gomocalc.github.io@3237231356a15733e22825c7af1f7843a2a6aca8/build/rapfi-single.data"
+    }
+  ]
+}
