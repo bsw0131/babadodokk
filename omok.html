@@ -35,7 +35,7 @@ button{cursor:pointer}button:disabled{opacity:.48;cursor:default}:focus-visible{
 <p id="review-label" role="status"></p><input id="review-slider" type="range" min="0" aria-label="복기할 수">
 <div class="actions"><button id="prev">이전 수</button><button id="next">다음 수</button></div>
 </section>
-<details><summary>대국 규칙</summary><p>흑이 먼저 둡니다. 교차점을 한 번 눌러 자리를 확인하고, 같은 곳을 한 번 더 눌러 착수합니다. 가로·세로·대각선으로 돌을 다섯 개 이상 연달아 놓으면 이기는 자유룰입니다. 금수는 없으며, 판이 가득 차면 무승부입니다. 급수는 연습용 난이도입니다.</p></details>
+<details><summary>대국 규칙</summary><p>흑이 먼저 둡니다. 교차점을 한 번 눌러 자리를 확인하고, 같은 곳을 한 번 더 눌러 착수합니다. 가로·세로·대각선으로 돌을 다섯 개 이상 연달아 놓으면 이기는 자유룰입니다. 금수는 없으며, 판이 가득 차면 무승부입니다. 급수는 연습용 난이도입니다. 1~5급은 상대 응수까지 여러 수 앞을 살핍니다.</p></details>
 </aside></div></main>
 <script>
 'use strict';
@@ -100,7 +100,140 @@ function candidates(board) {
   return nearby.size ? [...nearby] : [Math.floor(LENGTH/2)];
 }
 
+// Hard levels search both sides' responses and extend forced blocking sequences.
+const HARD_LEVELS = [
+  null,
+  {depth:7,width:12,ms:950}, {depth:6,width:11,ms:720},
+  {depth:5,width:10,ms:510}, {depth:4,width:9,ms:340},
+  {depth:3,width:8,ms:220}
+];
+const MATE = 1000000;
+const TIMEOUT = Symbol('search timeout');
+
+function tacticalShape(board,point,color) {
+  const [x,y] = coords(point);
+  const winningPoints = new Set();
+  let score = 0;
+  for (const [dx,dy] of DIRECTIONS) {
+    const run = line(board,point,color,dx,dy);
+    if (run.points.length >= 5) return {win:true,threats:0,score:MATE};
+    const cells = [];
+    for (let shift=-4;shift<=4;shift++) {
+      const tx=x+shift*dx, ty=y+shift*dy;
+      const at=pointAt(tx,ty);
+      cells.push(!inside(tx,ty) ? -1 : shift===0 || board[at]===color ? -2
+        : board[at] ? -1 : at);
+    }
+    let best = 0, openThree = false;
+    for (let start=0;start<=4;start++) {
+      let stones=0, gap=null, blocked=false;
+      for (let i=start;i<start+5;i++) {
+        const cell=cells[i];
+        if (cell===-1) {blocked=true;break;}
+        if (cell===-2) stones++;
+        else gap=cell;
+      }
+      if (blocked) continue;
+      if (stones===4) winningPoints.add(gap);
+      if (stones===3 && start>0 && start+5<cells.length &&
+          cells[start]>=0 && cells[start+4]>=0 &&
+          (cells[start-1]>=0 || cells[start+5]>=0)) openThree=true;
+      best=Math.max(best, [0,1,6,22,90][stones] ?? 0);
+    }
+    score += best + (openThree ? 45 : 0) + run.open*run.points.length;
+  }
+  const threats=winningPoints.size;
+  return {win:false,threats,score:score+(threats>1 ? 1800 : threats ? 190 : 0)};
+}
+
+function orderedMoves(board,side) {
+  const ranked=[];
+  let mustBlock=false;
+  let topAttack=0, topDefense=0;
+  for (const point of candidates(board)) {
+    const attack=tacticalShape(board,point,side);
+    if (attack.win) return {win:point,mustBlock:false,ranked:[],estimate:MATE};
+    const defense=tacticalShape(board,point,3-side);
+    mustBlock ||= defense.win;
+    topAttack=Math.max(topAttack,attack.score);
+    topDefense=Math.max(topDefense,defense.score);
+    const [x,y]=coords(point);
+    const priority=attack.score + defense.score*1.08 + (14-Math.abs(x-7)-Math.abs(y-7))*0.2;
+    ranked.push({point,priority,forced:defense.win,fork:attack.threats>1});
+  }
+  return {
+    win:null,mustBlock,estimate:topAttack-topDefense*0.9,
+    ranked:(mustBlock ? ranked.filter(move=>move.forced) : ranked)
+      .sort((a,b)=>b.priority-a.priority)
+  };
+}
+
+function chooseAdvanced(board,computer,settings) {
+  const deadline=Date.now()+settings.ms;
+  let nodes=0;
+  let empty=0;
+  for (const stone of board) if (!stone) empty++;
+  const initial=orderedMoves(board,computer);
+  if (initial.win!==null) return initial.win;
+  if (initial.ranked.length===1) return initial.ranked[0].point;
+  let best=initial.ranked[0].point;
+
+  function search(side,depth,extensions,alpha,beta,ply) {
+    if ((++nodes & 15)===0 && Date.now()>=deadline) throw TIMEOUT;
+    if (ply===empty) return 0;
+    const moves=orderedMoves(board,side);
+    if (moves.win!==null) return MATE-ply;
+    if (moves.mustBlock && moves.ranked.length>1) return -MATE+ply+1;
+    if (!moves.mustBlock && moves.ranked.some(move=>move.fork)) return MATE-ply-2;
+    if (depth<=0 && (!moves.mustBlock || extensions===0)) return moves.estimate;
+    const limit=depth>1 ? Math.max(4,settings.width-ply*2) : 4;
+    let value=-Infinity;
+    for (const move of moves.ranked.slice(0,limit)) {
+      board[move.point]=side;
+      let next;
+      try {
+        next=-search(3-side,depth-1,extensions-(depth<=0 ? 1 : 0),-beta,-alpha,ply+1);
+      } finally {
+        board[move.point]=0;
+      }
+      value=Math.max(value,next);
+      alpha=Math.max(alpha,value);
+      if (alpha>=beta) break;
+    }
+    return value;
+  }
+
+  // Keep the best result from the last complete depth when time runs out.
+  for (let depth=1;depth<=settings.depth;depth++) {
+    let winner=best, bestValue=-Infinity;
+    const root=initial.ranked.slice(0,settings.width).sort((a,b)=>Number(b.point===best)-Number(a.point===best));
+    try {
+      for (const move of root) {
+        if (Date.now()>=deadline) throw TIMEOUT;
+        board[move.point]=computer;
+        let score;
+        try {
+          score=-search(3-computer,depth-1,3,-Infinity,-bestValue,1);
+        } finally {
+          board[move.point]=0;
+        }
+        if (score>bestValue) {
+          bestValue=score;
+          winner=move.point;
+        }
+      }
+    } catch (error) {
+      if (error!==TIMEOUT) throw error;
+      break;
+    }
+    best=winner;
+    if (Math.abs(bestValue)>=MATE-20) break;
+  }
+  return best;
+}
+
 function choose(board,level,computer,random=Math.random) {
+  if (level <= 5) return chooseAdvanced(board,computer,HARD_LEVELS[level]);
   const human = 3 - computer;
   const strength = (18-level)/17;
   const ranked = candidates(board).map(point => {
